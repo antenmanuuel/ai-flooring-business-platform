@@ -12,16 +12,20 @@ import ClientAccount from './pages/ClientAccount'
 import ClientDashboard from './pages/ClientDashboard'
 import ClientProject from './pages/ClientProject'
 import Overview from './pages/admin/Overview'
+import ForgotPassword from './pages/ForgotPassword'
 import Home from './pages/Home'
 import Login from './pages/Login'
 import NotFound from './pages/NotFound'
 import Register from './pages/Register'
 import RequestQuote from './pages/RequestQuote'
+import ResetPassword from './pages/ResetPassword'
 
 const adminSections = ['Orders', 'Bills', 'Reports']
 
-// Pages without the website chat: the login and sign-up forms, and Anna's dashboard (which has its own).
-const noChat = (pathname) => pathname === '/login' || pathname === '/register' || pathname.startsWith('/admin')
+// Pages without the website chat: the login, sign-up and password reset forms, and Anna's dashboard
+// (which has its own).
+const FORM_PAGES = ['/login', '/register', '/forgot-password', '/reset-password']
+const noChat = (pathname) => FORM_PAGES.includes(pathname) || pathname.startsWith('/admin')
 
 function App() {
   const { pathname } = useLocation()
@@ -34,6 +38,8 @@ function App() {
         <Route path="/" element={<Home />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/client" element={<ClientDashboard />} />
         <Route path="/client/request" element={<RequestQuote />} />
         <Route path="/client/requests/:id" element={<ClientProject />} />

@@ -57,4 +57,9 @@ describe('Login', () => {
     renderLogin({ client: testClient })
     expect(screen.getByTestId('current-path')).toHaveTextContent('/client')
   })
+
+  it('links to the forgot password page', () => {
+    renderLogin()
+    expect(screen.getByRole('link', { name: 'Forgot your password?' })).toHaveAttribute('href', '/forgot-password')
+  })
 })

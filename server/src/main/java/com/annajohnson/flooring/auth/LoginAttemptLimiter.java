@@ -61,6 +61,17 @@ public class LoginAttemptLimiter {
 		}
 	}
 
+	/** Whether the key has used up its attempts, without throwing (for limits that must not be revealed). */
+	public boolean isLimited(String key, int max) {
+		try {
+			check(key, max);
+			return false;
+		}
+		catch (ApiException ex) {
+			return true;
+		}
+	}
+
 	public void recordFailure(String key) {
 		if (failures.size() > CLEANUP_THRESHOLD) {
 			removeExpired();

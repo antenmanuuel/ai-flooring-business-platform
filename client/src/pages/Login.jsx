@@ -97,6 +97,11 @@ function Login() {
               onChange={handleChange}
               onBlur={handleBlur}
             />
+            <p className="-mt-3 text-right text-sm">
+              <Link to="/forgot-password" className="text-muted underline underline-offset-4 hover:text-copper">
+                Forgot your password?
+              </Link>
+            </p>
 
             <button
               type="submit"

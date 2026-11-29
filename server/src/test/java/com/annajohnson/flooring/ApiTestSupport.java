@@ -57,7 +57,7 @@ public abstract class ApiTestSupport {
 		String db = jdbc.sql("SELECT DATABASE()").query(String.class).single();
 		assertThat(db).as("tests must use a *_test database").endsWith("_test");
 
-		for (String table : new String[] { "RequestPhoto", "RequestRoom", "Request", "Product", "Client" }) {
+		for (String table : new String[] { "PasswordReset", "RequestPhoto", "RequestRoom", "Request", "Product", "Client" }) {
 			jdbc.sql("DELETE FROM " + table).update();
 		}
 		limiter.clear();

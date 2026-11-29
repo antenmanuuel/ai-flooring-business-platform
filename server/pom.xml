@@ -73,6 +73,11 @@
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-actuator</artifactId>
 		</dependency>
+		<!-- Sends password reset emails over SMTP (see mail/PasswordResetMailer) -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-mail</artifactId>
+		</dependency>
 		<!-- Restarts the server when classes are recompiled (e.g. on save in an IDE) -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>

@@ -127,6 +127,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker compose build
+        env:
+          # compose.yaml requires these; the build doesn't use them.
+          JWT_SECRET: ci-build-only-not-a-real-secret-0123456789
+          ADMIN_PASSWORD: ci-build-only
 
   client:
     name: Website lint, tests and build

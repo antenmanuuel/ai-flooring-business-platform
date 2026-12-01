@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Locale;
@@ -25,12 +26,15 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
  * <ol>
  * <li>creates the database named in server/.env (DB_NAME) if it doesn't exist</li>
  * <li>applies the migrations in src/main/resources/db/migration (Flyway), which create and update the tables</li>
- * <li>creates the admin account (or resets its password if it already exists)</li>
+ * <li>creates the admin account if it doesn't exist yet</li>
  * </ol>
- * Run from server/ with {@code npm run db:setup}. Safe to run as many times as you like;
- * it never deletes existing data. It does not start the web server.
+ * Run from server/ with {@code npm run db:setup}. Safe to run as many times as you like (Docker runs it on
+ * every start): it never deletes data, and it leaves an existing admin's password alone unless
+ * ADMIN_RESET_PASSWORD=true. It does not start the web server.
  */
 public final class DatabaseSetup {
+
+	private static final String DEFAULT_ADMIN_PASSWORD = "Anna@12345";
 
 	private DatabaseSetup() {
 	}
@@ -50,7 +54,8 @@ public final class DatabaseSetup {
 		String password = env.getProperty("DB_PASSWORD", "");
 		String dbName = env.getProperty("DB_NAME", "anna_flooring_springboot_db");
 		String adminEmail = env.getProperty("ADMIN_EMAIL", "annajohnson@flooring.com").toLowerCase(Locale.ROOT);
-		String adminPassword = env.getProperty("ADMIN_PASSWORD", "Anna@12345");
+		String adminPassword = env.getProperty("ADMIN_PASSWORD", DEFAULT_ADMIN_PASSWORD);
+		boolean resetPassword = "true".equalsIgnoreCase(env.getProperty("ADMIN_RESET_PASSWORD", "false"));
 
 		// The name is put straight into SQL below, so only allow safe characters.
 		if (!dbName.matches("\\w+")) {
@@ -68,24 +73,7 @@ public final class DatabaseSetup {
 			migrate(env, "jdbc:mysql://" + host + ":" + port + "/" + dbName + "?allowPublicKeyRetrieval=true", user,
 					password);
 
-			String passwordHash = new BCryptPasswordEncoder(10).encode(adminPassword);
-			try (PreparedStatement insert = connection.prepareStatement("""
-					INSERT INTO Client (first_name, last_name, email, password_hash, role, status)
-					VALUES (?, ?, ?, ?, 'admin', 'active') AS new_admin
-					ON DUPLICATE KEY UPDATE
-					  first_name = new_admin.first_name,
-					  last_name = new_admin.last_name,
-					  password_hash = new_admin.password_hash,
-					  role = 'admin',
-					  status = 'active'""")) {
-				insert.setString(1, "Anna");
-				insert.setString(2, "Johnson");
-				insert.setString(3, adminEmail);
-				insert.setString(4, passwordHash);
-				// 1 for a new row, 2 for an updated one.
-				int affected = insert.executeUpdate();
-				step(affected == 1 ? "Admin account created" : "Admin account already existed; password reset");
-			}
+			setUpAdmin(connection, adminEmail, adminPassword, resetPassword);
 		}
 		catch (SQLException | FlywayException ex) {
 			fail("Setup failed: " + ex.getMessage(), null);
@@ -93,7 +81,54 @@ public final class DatabaseSetup {
 
 		System.out.println("\nDone. Log in as the admin with:");
 		System.out.println("    Email:    " + adminEmail);
-		System.out.println("    Password: " + adminPassword + "\n");
+		// A password you chose isn't printed, so it doesn't end up in terminal history or container logs.
+		System.out.println("    Password: " + (DEFAULT_ADMIN_PASSWORD.equals(adminPassword)
+				? adminPassword + "  (the default; set ADMIN_PASSWORD before deploying)" : "the one in ADMIN_PASSWORD") + "\n");
+	}
+
+	/**
+	 * Creates the admin account, or leaves an existing one alone: its password is only replaced with
+	 * ADMIN_PASSWORD when ADMIN_RESET_PASSWORD=true (changing it also ends the admin's sessions). Refuses
+	 * to turn an existing client account with the same email into the admin.
+	 */
+	private static void setUpAdmin(Connection connection, String email, String password, boolean resetPassword)
+			throws SQLException {
+		String role = null;
+		try (PreparedStatement find = connection.prepareStatement("SELECT role FROM Client WHERE email = ?")) {
+			find.setString(1, email);
+			try (ResultSet rs = find.executeQuery()) {
+				if (rs.next()) {
+					role = rs.getString("role");
+				}
+			}
+		}
+		if ("client".equals(role)) {
+			fail("ADMIN_EMAIL " + email + " belongs to a client account.", "Choose a different ADMIN_EMAIL.");
+		}
+
+		String passwordHash = new BCryptPasswordEncoder(10).encode(password);
+		if (role == null) {
+			try (PreparedStatement insert = connection.prepareStatement("""
+					INSERT INTO Client (first_name, last_name, email, password_hash, role, status)
+					VALUES ('Anna', 'Johnson', ?, ?, 'admin', 'active')""")) {
+				insert.setString(1, email);
+				insert.setString(2, passwordHash);
+				insert.executeUpdate();
+			}
+			step("Admin account created");
+		}
+		else if (resetPassword) {
+			try (PreparedStatement update = connection
+				.prepareStatement("UPDATE Client SET password_hash = ?, status = 'active' WHERE email = ? AND role = 'admin'")) {
+				update.setString(1, passwordHash);
+				update.setString(2, email);
+				update.executeUpdate();
+			}
+			step("Admin account already existed; password reset (ADMIN_RESET_PASSWORD=true)");
+		}
+		else {
+			step("Admin account already exists; password left unchanged");
+		}
 	}
 
 	/**

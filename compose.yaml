@@ -2,11 +2,12 @@
 #   docker compose up --build      then open http://localhost:8080
 #   docker compose down            stop (data is kept in volumes; add -v to delete it)
 #
-# Settings can be overridden in a .env file next to this one (git-ignored), for example:
-#   JWT_SECRET=<a long random string>      MYSQL_ROOT_PASSWORD=...      WEB_PORT=8080
-#   ANTHROPIC_API_KEY=<your key>           (without it the assistant answers "not set up yet")
-# The defaults are for running on your own machine only. Set a real JWT_SECRET and database
-# password before putting this anywhere public.
+# Settings come from a .env file next to this one (git-ignored). Two are required:
+#   JWT_SECRET=<at least 32 random characters>    ADMIN_PASSWORD=<the admin's first password>
+# Optional: MYSQL_ROOT_PASSWORD, WEB_PORT (8080), ANTHROPIC_API_KEY (without it the assistant answers
+# "not set up yet"), ADMIN_EMAIL, ADMIN_RESET_PASSWORD, APP_URL, APP_TIME_ZONE, COOKIE_SECURE,
+# SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD, MAIL_FROM (see server/.env.example).
+# Generate a secret with: openssl rand -hex 48
 
 x-server-env: &server-env
   DB_HOST: mysql
@@ -14,8 +15,17 @@ x-server-env: &server-env
   DB_USER: root
   DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:-flooring-local}
   DB_NAME: anna_flooring_springboot_db
-  JWT_SECRET: ${JWT_SECRET:-local-docker-secret-change-me-before-deploying}
+  JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (at least 32 random characters) in .env next to compose.yaml}
   COOKIE_SECURE: ${COOKIE_SECURE:-false}
+  APP_TIME_ZONE: ${APP_TIME_ZONE:-America/Detroit}
+  # The website's public address, used in password reset emails.
+  APP_URL: ${APP_URL:-http://localhost:8080}
+  # Without SMTP_HOST, reset links are written to the server log instead of emailed.
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  MAIL_FROM: ${MAIL_FROM:-}
 
 services:
   mysql:
@@ -38,7 +48,9 @@ services:
     environment:
       <<: *server-env
       ADMIN_EMAIL: ${ADMIN_EMAIL:-annajohnson@flooring.com}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Anna@12345}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env next to compose.yaml}
+      # An existing admin's password is only changed when this is true.
+      ADMIN_RESET_PASSWORD: ${ADMIN_RESET_PASSWORD:-false}
     # DatabaseSetup checks for a .env file; here the settings come from the environment instead.
     entrypoint: >-
       sh -c "touch .env && java -cp app.jar
@@ -58,7 +70,8 @@ services:
       setup:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/5050'"]
+      # Healthy once Actuator reports UP (the app has started and reaches MySQL).
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/5050 && printf \"GET /api/actuator/health HTTP/1.0\\r\\n\\r\\n\" >&3 && grep -q UP <&3'"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -74,6 +87,9 @@ services:
       AI_MODEL: ${AI_MODEL:-claude-opus-5-5}
       CATALOG_URL: http://server:5050/api/products
       ADMIN_API_URL: http://server:5050/api/admin
+      CLIENT_API_URL: http://server:5050/api/client
+      # nginx (web) is the one proxy in front, so the visitor's address is the last X-Forwarded-For entry.
+      TRUSTED_PROXY_HOPS: 1
     volumes:
       - ai-data:/data
     depends_on:

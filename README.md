@@ -114,7 +114,7 @@ IntelliJ is for the server only; run the website from a terminal as above.
 | Run configuration | What it does |
 |---|---|
 | **Server** | Starts the Spring Boot server (http://localhost:5050) |
-| **Database setup** | Creates the database, applies new migrations and creates the admin account. Safe to run again |
+| **Database setup** | Creates the database, applies new migrations and creates the admin account if it doesn't exist. Safe to run again |
 
 While **Server** is running, Java changes are applied when you switch away from IntelliJ (or press the Update button in the Run window), and Spring Boot DevTools restarts the server.
 
@@ -124,9 +124,9 @@ The server can't start while something else (such as another copy of the project
 
 | Suite | Command | What it covers |
 |---|---|---|
-| Server API tests (JUnit, MockMvc) | `npm test` in `server/` | Registration and login, login limits, products and photos, quote requests, password changes, health checks |
+| Server API tests (JUnit, MockMvc) | `npm test` in `server/` | Registration and login, login limits, logout, products and photos, quote requests and private request photos, password changes and resets, health checks |
 | Website tests (Vitest, React Testing Library) | `npm test` in `client/` | Forms, redirects, the quote estimate and what each page sends to the server, with the API mocked |
-| AI assistant tests (pytest) | `uv run pytest` in `ai/` | Chunking, catalog documents, numbered sources and the prompt, streaming, the API's limits; with LangChain's fake model and embeddings, so no API key is needed |
+| AI assistant tests (pytest) | `uv run pytest` in `ai/` | Chunking, catalog documents and refreshes, numbered sources and the prompt, streaming, the admin and client data, the API's limits; with LangChain's fake model and embeddings, so no API key is needed |
 | End-to-end tests (Playwright) | `npm run test:e2e` in `client/` | Sign-up and approval, sending a quote request with a photo, changing a password, in a real browser |
 
 - The server tests use their own database, `anna_flooring_springboot_test`, created automatically with the MySQL login in `server/.env`. They empty it before each test and refuse to run against a database whose name doesn't end in `_test`.
@@ -144,30 +144,40 @@ docker compose down           # stop (data is kept; add -v to delete it)
 
 Then open http://localhost:8080. This starts MySQL, a one-time setup step (migrations and the admin account), the server, and the website served by nginx, which forwards `/api` to the server. The database and uploaded photos are kept in Docker volumes.
 
-Docker has its own database, separate from your local MySQL: only the admin account exists at first. The defaults in `compose.yaml` are for your own machine. Before running it anywhere public, set `JWT_SECRET` and `MYSQL_ROOT_PASSWORD` in a `.env` file next to `compose.yaml` (`WEB_PORT` changes the port).
+Before the first run, create a `.env` file next to `compose.yaml` with the two required settings:
+
+```bash
+JWT_SECRET=<at least 32 random characters; openssl rand -hex 48 makes one>
+ADMIN_PASSWORD=<the admin account's password>
+```
+
+Docker has its own database, separate from your local MySQL: only the admin account exists at first. Also set `MYSQL_ROOT_PASSWORD` before running it anywhere public. The same file takes `WEB_PORT`, `ANTHROPIC_API_KEY` and the settings in *Production settings* below.
 
 ## AI assistant
 
-There are two AI assistants, both served by a retrieval-augmented generation (RAG) service in `ai/` built with Python, FastAPI, LangChain, ChromaDB and Claude:
+There are three AI assistants, all served by a retrieval-augmented generation (RAG) service in `ai/` built with Python, FastAPI, LangChain, ChromaDB and Claude:
 
-- **Ask Anna Flooring**, on every page except the admin dashboard, for visitors and clients.
+- **Ask Anna Flooring**, for visitors, on every page except the login, sign-up and password forms and the admin dashboard.
+- **Ask Anna Flooring for clients**, the same chat for a logged-in client. It also sees that client's own quote requests (read through the client API with their login cookie), so it can answer "What's the status of my request?" It never sees anyone else's.
 - **Assistant**, in Anna's admin dashboard. It also sees the live requests, clients, products and overview, read through the admin API with her login cookie, so only a logged-in admin gets any data. It answers questions like "What needs my attention today?" and drafts replies to clients. It can read everything but change nothing.
 
 How the public assistant answers:
 
 1. **Knowledge:** the Markdown guides in `ai/knowledge/` (care, choosing flooring, installation, quotes, FAQs) are split into chunks by heading, and the live catalog is read from the server's public `GET /api/products`, one document per product.
 2. **Indexing:** each chunk is turned into a vector by a small open-source embedding model (`bge-small-en-v1.5`, run locally with FastEmbed, so there's no embeddings bill) and stored in ChromaDB (`ai/.chroma/`).
-3. **Answering:** for each question, the closest chunks are retrieved and numbered as sources, and Claude answers only from them, citing `[1]`, `[2]`. The answer streams to the chat as it's written, and the chat lists the sources the answer cited.
-4. **Safety:** per-visitor rate limits (10 questions a minute and 100 a day by default), a question length limit, and instructions to treat the sources as data and stay on topic.
+3. **Answering:** for each question, the closest chunks are retrieved and numbered as sources, and Claude answers only from them. The answer streams to the chat as it's written, formatted with short lists and bold where useful. Visitors see just the answer, without source numbers or a sources list.
+4. **Safety:** per-visitor rate limits (10 questions a minute and 100 a day by default), a limit for the whole site (1,000 questions a day, `SITE_DAILY_QUESTION_LIMIT`) so the Claude bill can't run away, a question length limit, and instructions to treat the sources as data and stay on topic.
 
-Anna's assistant uses the same guides, plus a fresh text summary of the business data for each question. That data is small and changes constantly, so it goes straight into the prompt instead of into ChromaDB.
+The catalog is re-read from the server every 10 minutes (`CATALOG_REFRESH_MINUTES`), and only products are re-indexed, so new or changed products show up without a rebuild. If the server is down, the last catalog is kept.
+
+The client's and Anna's assistants use the same guides, plus a fresh text summary of their data for each question (for Anna, the newest 40 requests). That data is small and changes constantly, so it goes straight into the prompt instead of into ChromaDB.
 
 Setup, once:
 
 1. Copy `ai/.env.example` to `ai/.env` and set `ANTHROPIC_API_KEY` (from https://console.anthropic.com). Without a key, the chat answers "The assistant isn't set up yet."
 2. Install the packages: `cd ai && uv sync`.
 
-The index is built the first time the service starts (the embedding model, about 70 MB, is downloaded then). After editing the guides or the catalog, rebuild it with the server running:
+The index is built the first time the service starts (the embedding model, about 70 MB, is downloaded then). After editing the guides, rebuild it with the server running:
 
 ```bash
 cd ai && uv run python -m app.ingest
@@ -185,7 +195,7 @@ The guides are starter content; edit them to match how the business works. In Do
 
 Tables are created and changed by migrations: numbered SQL files in `server/src/main/resources/db/migration`, run by [Flyway](https://documentation.red-gate.com/flyway). The server applies any new ones when it starts (so does `npm run db:setup`), and records each one in the `flyway_schema_history` table so it runs only once.
 
-To change a table, add the next file, for example `V2__add_quote_tables.sql`, with plain MySQL statements (`CREATE TABLE`, `ALTER TABLE`, ...). Don't edit a migration that has already run; the server refuses to start if one changes. Write a new one instead.
+To change a table, add the next file, for example `V3__add_orders.sql`, with plain MySQL statements (`CREATE TABLE`, `ALTER TABLE`, ...). Don't edit a migration that has already run; the server refuses to start if one changes. Write a new one instead.
 
 ## Commands
 
@@ -197,7 +207,7 @@ From the repo root (shortcuts; the root has no packages to install):
 | `npm run dev:server` | Starts only the server |
 | `npm run dev:client` | Starts only the website |
 | `npm run dev:ai` | Starts only the AI assistant |
-| `npm run db:setup` | Creates the database, applies new migrations and creates the admin account. Safe to run again |
+| `npm run db:setup` | Creates the database, applies new migrations and creates the admin account if it doesn't exist. Safe to run again |
 | `npm run build` | Builds the server and the website for production |
 | `npm run lint` | Checks the website code with oxlint |
 | `npm test` | Runs the server, website and AI assistant tests |
@@ -209,7 +219,7 @@ Server, from `server/`:
 | Command | What it does |
 |---|---|
 | `npm run dev` | Starts the server (`npm start` does the same) |
-| `npm run db:setup` | Creates the database, applies new migrations and creates the admin account. Safe to run again |
+| `npm run db:setup` | Creates the database, applies new migrations and creates the admin account if it doesn't exist. Safe to run again |
 | `npm run compile` | Compiles the server (quick check after editing Java code) |
 | `npm run build` | Builds the server for production (`target/flooring-server-0.0.1-SNAPSHOT.jar`) |
 | `npm test` | Runs the server's API tests |
@@ -234,6 +244,31 @@ Website, from `client/`:
 | Admin (Anna) | `annajohnson@flooring.com` | `Anna@12345` |
 | Client (John Doe) | `john@demo.com` | `John@123456` |
 
-`npm run db:setup` creates only the admin account. To get a client account on a new database, register on the website, then approve the account as the admin on the Clients page.
+`npm run db:setup` creates only the admin account, and only if it doesn't exist yet: running it again leaves the admin's password alone. To set the password from `ADMIN_PASSWORD` again, run it with `ADMIN_RESET_PASSWORD=true`. To get a client account on a new database, register on the website, then approve the account as the admin on the Clients page.
 
-Uploaded photos (products and quote requests) are saved in `server/uploads/`, which isn't committed to git.
+Uploaded photos (products and quote requests) are saved in `server/uploads/`, which isn't committed to git. Product photos are public; quote request photos are shown only to the client who sent them and the admin.
+
+## Forgot password
+
+The login page links to **Forgot your password?** A client enters their email and gets a link to choose a new password. The link works for 30 minutes, only once, and only the newest link works. Choosing a new password logs the client out everywhere. The page always gives the same answer, whether or not the email has an account. At most 3 emails go to one address, and 10 requests come from one IP address, per 15 minutes.
+
+In development, leave `SMTP_HOST` empty: the link is written to the server's log (`[server]` lines) instead of emailed. To send real emails, set the SMTP settings in `server/.env` from any provider (Amazon SES, Resend, SendGrid, Gmail with an app password...):
+
+```bash
+APP_URL=https://www.example.com     # the website's address, used in the link
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587                       # 465 also works
+SMTP_USERNAME=...
+SMTP_PASSWORD=...
+MAIL_FROM=Anna Flooring <no-reply@example.com>
+```
+
+The admin's password isn't reset this way; see `ADMIN_RESET_PASSWORD` above.
+
+## Production settings
+
+- **Behind a proxy:** the server reads `X-Forwarded-For` and `X-Forwarded-Proto` from a proxy on a private network (such as the nginx in Docker), so login limits count the visitor's address and the login cookie is marked Secure over HTTPS. Set `COOKIE_SECURE=true` if HTTPS ends before that proxy and it receives plain HTTP.
+- **Login limits:** 5 wrong passwords for one account from one address, 20 from one address, or 100 for one account from anywhere, lock out further tries for 15 minutes. The limits are in memory and reset when the server restarts.
+- **Logging out** ends that login on the server too, not just in that browser. Like the login limits, this list is kept in memory, so it's for a single server.
+- **Time zone:** "today" (for the earliest install date) and the admin's greeting use `APP_TIME_ZONE`, America/Detroit by default.
+- **AI assistant:** `TRUSTED_PROXY_HOPS` (1 by default) is how many proxies sit in front of it, so rate limits use the visitor's address.

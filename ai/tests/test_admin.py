@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.admin_data import AdminAccessError, AdminDataSource
 from app.main import create_app
-from app.rag import ADMIN_PROMPT, AdminAssistant, Assistant
+from app.rag import AdminAssistant, Assistant
 from test_api import parse_sse
 
 ADMIN_TOKEN = "admin-token"
@@ -61,11 +61,12 @@ def source():
 
 
 @pytest.fixture
-def admin_client(settings, store, fake_llm, source):
+def admin_client(settings, store, retriever, fake_llm, source):
     app = create_app(settings)
     app.state.store = store
-    app.state.assistant = Assistant(store, fake_llm)
-    app.state.admin_assistant = AdminAssistant(store, fake_llm)
+    app.state.retriever = retriever
+    app.state.assistant = Assistant(retriever, fake_llm)
+    app.state.admin_assistant = AdminAssistant(retriever, fake_llm)
     app.state.admin_source = source
     with TestClient(app) as client:
         yield client
@@ -90,10 +91,14 @@ def test_snapshot_refuses_a_non_admin(source):
     assert err.value.status == 403 and str(err.value) == "Admins only."
 
 
-def test_admin_prompt_holds_the_data_and_rules():
-    system = ADMIN_PROMPT.format_messages(data="QUOTE REQUESTS\n- R-1002", context="[1] FAQ", history=[], question="Hi")[0]
-    assert "R-1002" in system.content and "[1] FAQ" in system.content
-    assert "never invent requests" in system.content and "can't change anything" in system.content
+def test_admin_prompt_holds_the_data_and_rules(retriever, fake_llm):
+    system = AdminAssistant(retriever, fake_llm).build_messages("Hi", [], "[1] FAQ", data="QUOTE REQUESTS\n- R-1002")[0]
+    fixed, guides = system.content
+    # The rules and the data come first and are cached; the guides change with each question.
+    assert "never invent requests" in fixed["text"] and "can't change anything" in fixed["text"]
+    assert "BUSINESS DATA (live)\nQUOTE REQUESTS\n- R-1002" in fixed["text"]
+    assert fixed["cache_control"] == {"type": "ephemeral"}
+    assert guides == {"type": "text", "text": "GUIDES\n[1] FAQ"}
 
 
 def test_admin_chat_streams_for_the_admin(admin_client):
@@ -101,7 +106,7 @@ def test_admin_chat_streams_for_the_admin(admin_client):
     response = admin_client.post("/api/assistant/admin/chat", json={"message": "What needs my attention?"})
     assert response.status_code == 200
     events = parse_sse(response.text)
-    assert events[0][0] == "sources" and events[-1] == ("done", {})
+    assert events[0][0] == "sources" and events[-1][0] == "done"
 
 
 def test_admin_chat_needs_a_login(admin_client):

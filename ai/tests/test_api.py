@@ -29,7 +29,34 @@ def test_chat_streams_sources_tokens_and_done(client):
     events = parse_sse(response.text)
     assert events[0][0] == "sources" and {"number", "title", "section", "kind"} <= events[0][1][0].keys()
     assert "".join(d for e, d in events if e == "token") == "Sweep often and use a damp mop [1]."
-    assert events[-1] == ("done", {})
+    assert events[-1][0] == "done" and len(events[-1][1]["id"]) == 32
+
+
+def test_each_answer_is_logged_and_can_be_rated(app, client):
+    response = client.post("/api/assistant/chat", json={"message": "How do I clean hardwood?"})
+    answer_id = parse_sse(response.text)[-1][1]["id"]
+    [row] = app.state.question_log.rows("SELECT * FROM question")
+    assert row["id"] == answer_id and row["assistant"] == "public" and row["question"] == "How do I clean hardwood?"
+    assert row["had_sources"] == 1 and len(json.loads(row["retrieved"])) == 4 and row["error"] is None
+    assert row["total_ms"] >= 0 and row["first_token_ms"] is not None
+
+    assert client.post("/api/assistant/feedback", json={"id": answer_id, "rating": "down"}).status_code == 204
+    assert client.post("/api/assistant/feedback", json={"id": answer_id, "rating": "up"}).status_code == 204  # changed
+    assert [tuple(r) for r in app.state.question_log.rows("SELECT question_id, rating FROM feedback")] == [(answer_id, "up")]
+
+
+def test_feedback_needs_a_real_answer_and_a_valid_rating(client):
+    assert client.post("/api/assistant/feedback", json={"id": "nope", "rating": "up"}).status_code == 404
+    assert client.post("/api/assistant/feedback", json={"id": "nope", "rating": "meh"}).status_code == 422
+
+
+def test_question_text_can_be_left_out_of_the_log(settings, store, retriever, fake_llm):
+    app = create_app(settings.model_copy(update={"log_question_text": False}))
+    app.state.store, app.state.retriever, app.state.assistant = store, retriever, Assistant(retriever, fake_llm)
+    with TestClient(app) as client:
+        client.post("/api/assistant/chat", json={"message": "My address is 12 Main St"})
+        [row] = app.state.question_log.rows("SELECT question FROM question")
+        assert row["question"] is None
 
 
 def test_blank_and_too_long_questions_are_rejected(client):
@@ -61,10 +88,10 @@ def test_without_an_api_key_the_chat_says_it_isnt_set_up(settings, store):
         assert response.status_code == 503 and response.json()["detail"] == "The assistant isn't set up yet."
 
 
-def test_site_wide_daily_limit_covers_every_visitor(settings, store, fake_llm):
+def test_site_wide_daily_limit_covers_every_visitor(settings, store, retriever, fake_llm):
     app = create_app(settings.model_copy(update={"site_daily_question_limit": 2}))
     app.state.store = store
-    app.state.assistant = Assistant(store, fake_llm)
+    app.state.assistant = Assistant(retriever, fake_llm)
     with TestClient(app) as client:
         for ip in ("203.0.113.1", "203.0.113.2"):
             assert client.post("/api/assistant/chat", json={"message": "Hi"}, headers={"X-Forwarded-For": ip}).status_code == 200

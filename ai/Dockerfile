@@ -12,11 +12,11 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-ins
 COPY app app
 COPY knowledge knowledge
 
-# The ChromaDB index and the downloaded embedding model live in /data (a volume in compose.yaml).
-# The model downloader also writes to HF_HOME, so that goes in /data too.
+# The ChromaDB index, the downloaded embedding and reranking models and the question log live in /data
+# (a volume in compose.yaml). The model downloader also writes to HF_HOME, so that goes in /data too.
 RUN useradd --system --create-home --uid 10002 assistant && mkdir /data && chown assistant /data
 ENV CHROMA_DIR=/data/chroma EMBEDDING_CACHE_DIR=/data/fastembed HF_HOME=/data/huggingface \
-    PATH="/app/.venv/bin:$PATH"
+    ASSISTANT_DB=/data/assistant.sqlite3 PATH="/app/.venv/bin:$PATH"
 USER assistant
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -48,23 +48,40 @@ def rebuild(store: Chroma, documents: list[Document]) -> int:
     return len(documents)
 
 
-def replace_catalog(store: Chroma, documents: list[Document]) -> bool:
-    """Swaps the catalog documents in the index for these (the guides stay). Does nothing when the catalog
-    hasn't changed, so it's cheap to call often. Returns True if the index changed."""
+def replace_kind(store: Chroma, documents: list[Document], kind: str) -> bool:
+    """Swaps one kind of document in the index ("catalog" or "guide", from the source prefix) for these,
+    leaving the other kind alone. Does nothing when they haven't changed, so it's cheap to call often.
+    Returns True if the index changed."""
+    prefix = f"{kind}:"
     current = store.get(include=["documents", "metadatas"])
     old = {
-        doc_id: text
+        doc_id: (text, meta)
         for doc_id, text, meta in zip(current["ids"], current["documents"], current["metadatas"])
-        if str((meta or {}).get("source", "")).startswith("catalog:")
+        if str((meta or {}).get("source", "")).startswith(prefix)
     }
-    new = {d.metadata["source"]: d for d in documents}
-    if sorted(old.values()) == sorted(d.page_content for d in new.values()):
+    if sorted((text, sorted((meta or {}).items())) for text, meta in old.values()) == \
+            sorted((d.page_content, sorted(d.metadata.items())) for d in documents):
         return False
     if old:
         store.delete(ids=list(old))
-    if new:
-        store.add_documents(list(new.values()), ids=list(new))
+    if documents:
+        seen: dict[str, int] = {}
+        ids = []
+        for d in documents:
+            n = seen[d.metadata["source"]] = seen.get(d.metadata["source"], -1) + 1
+            ids.append(f"{d.metadata['source']}#{n}")
+        store.add_documents(documents, ids=ids)
     return True
+
+
+def replace_catalog(store: Chroma, documents: list[Document]) -> bool:
+    """Swaps the catalog documents in the index for these (the guides stay)."""
+    return replace_kind(store, documents, "catalog")
+
+
+def replace_guides(store: Chroma, documents: list[Document]) -> bool:
+    """Swaps the guide passages in the index for these (the catalog stays)."""
+    return replace_kind(store, documents, "guide")
 
 
 def count(store: Chroma) -> int:

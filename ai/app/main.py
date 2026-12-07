@@ -1,10 +1,11 @@
 """The assistant's HTTP API (FastAPI).
     POST /api/assistant/chat         public assistant: {message, history?} -> Server-Sent Events:
-                                     sources, token..., done (or error)
+                                     sources, token..., done {id} (or error)
     POST /api/assistant/admin/chat   Anna's assistant: same, plus live business data; needs an admin's
                                      login cookie (checked by Spring Boot)
     POST /api/assistant/client/chat  a logged-in client's assistant: same, plus their own quote requests;
                                      needs a client's login cookie (checked by Spring Boot)
+    POST /api/assistant/feedback     {id, rating: "up" | "down"}: a reader's rating of one answer -> 204
     GET  /api/assistant/health       status, index size, whether Claude is configured
 Run from ai/:  uv run uvicorn app.main:app --port 8000 --reload
 """
@@ -12,22 +13,25 @@ import asyncio
 import json
 import logging
 import time
+import uuid
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from typing import Literal
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from .admin_data import AdminAccessError, AdminDataSource
 from .client_data import ClientAccessError, ClientDataSource
 from .config import Settings, get_settings
-from .knowledge import fetch_catalog, load_catalog, load_guides
+from .knowledge import fetch_catalog, guides_signature, load_catalog, load_guides
 from .rag import AdminAssistant, Assistant, ClientAssistant
-from .store import count, make_embeddings, make_vector_store, rebuild, replace_catalog
+from .retrieval import HybridRetriever, LocalReranker
+from .store import count, make_embeddings, make_vector_store, rebuild, replace_catalog, replace_guides
+from .telemetry import Prices, QuestionLog
 
 log = logging.getLogger("assistant")
 
@@ -48,6 +52,11 @@ class ChatRequest(BaseModel):
         if not value:
             raise ValueError("Type a question first.")
         return value
+
+
+class FeedbackRequest(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    rating: Literal["up", "down"]
 
 
 class RateLimiter:
@@ -98,6 +107,13 @@ def refresh_catalog(store, catalog_url: str) -> None:
         log.info("Catalog updated in the index (%d products).", len(documents))
 
 
+def refresh_guides(store, knowledge_dir) -> None:
+    """Re-indexes the guides if any changed (only the guide passages are replaced)."""
+    documents = load_guides(knowledge_dir)
+    if replace_guides(store, documents):
+        log.info("Guides updated in the index (%d passages).", len(documents))
+
+
 async def keep_catalog_fresh(app: FastAPI, minutes: float) -> None:
     while True:
         await asyncio.sleep(minutes * 60)
@@ -105,6 +121,33 @@ async def keep_catalog_fresh(app: FastAPI, minutes: float) -> None:
             await asyncio.to_thread(refresh_catalog, app.state.store, app.state.settings.catalog_url)
         except Exception:  # keep refreshing even if one attempt fails
             log.exception("Catalog refresh failed")
+
+
+async def keep_guides_fresh(app: FastAPI, seconds: float) -> None:
+    """Watches ai/knowledge, so an edited guide is used within seconds without running app.ingest."""
+    directory = app.state.settings.knowledge_dir
+    last = guides_signature(directory)
+    while True:
+        await asyncio.sleep(seconds)
+        try:
+            current = guides_signature(directory)
+            if current != last:
+                await asyncio.to_thread(refresh_guides, app.state.store, directory)
+                last = current
+        except Exception:
+            log.exception("Guide refresh failed")
+
+
+def make_retriever(settings: Settings, store) -> HybridRetriever:
+    reranker = LocalReranker(settings.rerank_model, str(settings.embedding_cache_dir)) if settings.rerank_model else None
+    return HybridRetriever(store, top_k=settings.top_k, candidates=settings.retrieval_candidates,
+                           keyword_search=settings.keyword_search, reranker=reranker,
+                           min_relevance=settings.min_relevance, min_rerank_score=settings.min_rerank_score)
+
+
+def make_question_log(settings: Settings) -> QuestionLog:
+    prices = Prices(settings.price_input, settings.price_output, settings.price_cache_read, settings.price_cache_write)
+    return QuestionLog(settings.assistant_db, settings.log_question_text, settings.log_retention_days, prices)
 
 
 @asynccontextmanager
@@ -117,23 +160,31 @@ async def lifespan(app: FastAPI):
             docs = load_guides(settings.knowledge_dir) + load_catalog(settings.catalog_url)
             log.info("Indexed %d documents into ChromaDB.", rebuild(app.state.store, docs))
         else:
+            # Catch up on anything that changed while the service was stopped.
             await asyncio.to_thread(refresh_catalog, app.state.store, settings.catalog_url)
+            await asyncio.to_thread(refresh_guides, app.state.store, settings.knowledge_dir)
+    if not hasattr(app.state, "retriever"):
+        app.state.retriever = make_retriever(settings, app.state.store)
+    if not hasattr(app.state, "question_log"):
+        app.state.question_log = make_question_log(settings)
     if not hasattr(app.state, "assistant") and settings.anthropic_api_key:
         llm = make_llm(settings)
-        app.state.assistant = Assistant(app.state.store, llm, settings.top_k)
-        app.state.admin_assistant = AdminAssistant(app.state.store, llm, settings.top_k)
-        app.state.client_assistant = ClientAssistant(app.state.store, llm, settings.top_k)
+        app.state.assistant = Assistant(app.state.retriever, llm, settings.prompt_cache)
+        app.state.admin_assistant = AdminAssistant(app.state.retriever, llm, settings.prompt_cache)
+        app.state.client_assistant = ClientAssistant(app.state.retriever, llm, settings.prompt_cache)
     if not hasattr(app.state, "admin_source"):
         app.state.admin_source = AdminDataSource(settings.admin_api_url)
     if not hasattr(app.state, "client_source"):
         app.state.client_source = ClientDataSource(settings.client_api_url)
-    # Products and prices change on the website; re-read the catalog regularly so answers stay current.
-    refresher = None
+    # Products, prices and guides change; keep the index current without a manual rebuild.
+    tasks = []
     if settings.catalog_refresh_minutes > 0:
-        refresher = asyncio.create_task(keep_catalog_fresh(app, settings.catalog_refresh_minutes))
+        tasks.append(asyncio.create_task(keep_catalog_fresh(app, settings.catalog_refresh_minutes)))
+    if settings.guides_check_seconds > 0:
+        tasks.append(asyncio.create_task(keep_guides_fresh(app, settings.guides_check_seconds)))
     yield
-    if refresher:
-        refresher.cancel()
+    for task in tasks:
+        task.cancel()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -149,6 +200,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         per_minute=s.site_daily_question_limit, per_day=s.site_daily_question_limit,
         message="The assistant has answered all the questions it can for today. Please try again tomorrow or "
                 "call (313) 555-0142.")
+    app.state.feedback_limiter = RateLimiter(s.feedback_rate_limit_per_minute, s.feedback_rate_limit_per_minute * 60)
 
     @app.get("/api/assistant/health")
     def health():
@@ -157,6 +209,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "documents": count(app.state.store),
             "llmConfigured": getattr(app.state, "assistant", None) is not None,
             "model": app.state.settings.ai_model,
+            "keywordSearch": app.state.retriever.keyword_search,
+            "reranker": app.state.retriever.reranker is not None,
         }
 
     @app.post("/api/assistant/chat")
@@ -166,7 +220,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             or app.state.daily_limiter.check("all")
         if refused:
             raise HTTPException(429, refused)
-        return stream_response(assistant, body.message, history_of(app, body))
+        return stream_response(app, assistant, body.message, history_of(app, body))
 
     @app.post("/api/assistant/admin/chat")
     async def admin_chat(body: ChatRequest, request: Request):
@@ -177,6 +231,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def client_chat(body: ChatRequest, request: Request):
         return await logged_in_chat(app, body, request, "client_assistant", app.state.client_source,
                                     [app.state.client_limiter, app.state.daily_limiter])
+
+    @app.post("/api/assistant/feedback", status_code=204)
+    async def feedback(body: FeedbackRequest, request: Request):
+        refused = app.state.feedback_limiter.check(client_key(request, app.state.settings.trusted_proxy_hops))
+        if refused:
+            raise HTTPException(429, refused)
+        saved = await asyncio.to_thread(app.state.question_log.feedback, body.id, body.rating)
+        if not saved:
+            raise HTTPException(404, "That answer wasn't found.")
+        return Response(status_code=204)
 
     return app
 
@@ -211,15 +275,16 @@ async def logged_in_chat(app: FastAPI, body: ChatRequest, request: Request, assi
         refused = limiter.check(key)
         if refused:
             raise HTTPException(429, refused)
-    return stream_response(assistant, body.message, history_of(app, body), data=data)
+    return stream_response(app, assistant, body.message, history_of(app, body), data=data)
 
 
 def history_of(app: FastAPI, body: ChatRequest) -> list[dict]:
     return [m.model_dump() for m in body.history[-app.state.settings.max_history_messages :]]
 
 
-def stream_response(assistant: Assistant, question: str, history: list[dict], **extra) -> StreamingResponse:
-    return StreamingResponse(events(assistant, question, history, **extra), media_type="text/event-stream",
+def stream_response(app: FastAPI, assistant: Assistant, question: str, history: list[dict],
+                    data: str | None = None) -> StreamingResponse:
+    return StreamingResponse(events(app, assistant, question, history, data), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
@@ -238,17 +303,45 @@ def sse(event: str, data) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
-async def events(assistant: Assistant, question: str, history: list[dict], **extra):
+async def events(app: FastAPI, assistant: Assistant, question: str, history: list[dict], data: str | None):
+    """Streams one answer, then logs it (app/telemetry.py). The "done" event carries the answer's id, which the
+    chat sends back with a thumbs up or down."""
+    answer_id = uuid.uuid4().hex
+    started = time.monotonic()
+    first_token_ms = None
+    hits, usage, error = [], None, None
     try:
-        async for kind, value in assistant.stream(question, history, **extra):
-            if kind == "sources":
+        async for kind, value in assistant.stream(question, history, data):
+            if kind == "hits":
+                hits = value
+            elif kind == "usage":
+                usage = value
+            elif kind == "sources":
                 yield sse("sources", [asdict(s) for s in value])
             else:
+                if first_token_ms is None:
+                    first_token_ms = int((time.monotonic() - started) * 1000)
                 yield sse("token", value)
-        yield sse("done", {})
-    except Exception:  # the stream has started, so errors are reported as an event, not a status code
+        yield sse("done", {"id": answer_id})
+    except Exception as err:  # the stream has started, so errors are reported as an event, not a status code
         log.exception("Chat failed")
+        error = f"{type(err).__name__}: {err}"[:500]
         yield sse("error", {"error": "Sorry, something went wrong. Please try again."})
+    finally:
+        total_ms = int((time.monotonic() - started) * 1000)
+        settings = app.state.settings
+        log.info("answered assistant=%s sources=%d first_token_ms=%s total_ms=%d tokens=%s/%s%s",
+                 assistant.name, len(hits), first_token_ms, total_ms,
+                 usage and usage.get("input_tokens"), usage and usage.get("output_tokens"),
+                 " error" if error else "")
+        # Written directly (one small SQLite insert): this also runs when the reader closes the chat mid-answer,
+        # when awaiting could be cancelled.
+        try:
+            app.state.question_log.record(
+                id=answer_id, assistant=assistant.name, model=settings.ai_model, question=question, hits=hits,
+                first_token_ms=first_token_ms, total_ms=total_ms, usage=usage, error=error)
+        except Exception:  # never let logging break a chat
+            log.exception("Could not log the question")
 
 
 app = create_app()

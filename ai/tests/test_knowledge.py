@@ -1,7 +1,7 @@
 from app.config import AI_DIR
-from app.knowledge import fetch_catalog, load_catalog, load_guides, product_to_document
-from app.main import refresh_catalog
-from app.store import replace_catalog
+from app.knowledge import fetch_catalog, guides_signature, load_catalog, load_guides, product_to_document
+from app.main import refresh_catalog, refresh_guides
+from app.store import replace_catalog, replace_guides
 from conftest import CATALOG
 
 
@@ -60,3 +60,19 @@ def test_refresh_keeps_the_catalog_when_the_server_is_down(store, monkeypatch):
 
 def test_unreachable_catalog_is_none_not_empty():
     assert fetch_catalog("http://127.0.0.1:9/api/products") is None
+
+
+def test_edited_guides_replace_only_the_guides_in_the_index(store, tmp_path):
+    (tmp_path / "care.md").write_text("# Care\n\n## Cleaning\nUse a damp mop.\n")
+    signature = guides_signature(tmp_path)
+    refresh_guides(store, tmp_path)
+    data = store.get(include=["documents", "metadatas"])
+    guides = [d for d, m in zip(data["documents"], data["metadatas"]) if m["source"].startswith("guide:")]
+    assert len(guides) == 1 and guides[0].endswith("## Cleaning\nUse a damp mop.")
+    assert sum(m["source"].startswith("catalog:") for m in data["metadatas"]) == len(CATALOG)  # the catalog stays
+
+    # Unchanged guides: nothing is re-embedded. An edit changes the signature the watcher compares.
+    assert replace_guides(store, load_guides(tmp_path)) is False
+    (tmp_path / "care.md").write_text("# Care\n\n## Cleaning\nUse a damp mop. Never steam.\n")
+    assert guides_signature(tmp_path) != signature
+    assert replace_guides(store, load_guides(tmp_path)) is True

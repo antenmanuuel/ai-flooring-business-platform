@@ -36,6 +36,12 @@ def load_guides(knowledge_dir: Path) -> list[Document]:
     return chunks
 
 
+def guides_signature(knowledge_dir: Path) -> tuple:
+    """Names, sizes and modification times of the guides: changes when one is added, edited or removed.
+    Cheap enough to check every few seconds."""
+    return tuple((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in sorted(knowledge_dir.glob("*.md")))
+
+
 def product_to_document(product: dict) -> Document:
     """One catalog product as text the retriever can match ('oak hardwood under $8') and Claude can quote."""
     unit = product.get("pricingUnit") or "sq ft"

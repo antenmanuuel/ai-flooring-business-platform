@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.client_data import ClientAccessError, ClientDataSource
 from app.main import create_app
-from app.rag import CLIENT_PROMPT, Assistant, ClientAssistant
+from app.rag import Assistant, ClientAssistant
 from test_api import parse_sse
 
 JOHN = "john-token"
@@ -47,11 +47,12 @@ def source():
 
 
 @pytest.fixture
-def chat_client(settings, store, fake_llm, source):
+def chat_client(settings, store, retriever, fake_llm, source):
     app = create_app(settings)
     app.state.store = store
-    app.state.assistant = Assistant(store, fake_llm)
-    app.state.client_assistant = ClientAssistant(store, fake_llm)
+    app.state.retriever = retriever
+    app.state.assistant = Assistant(retriever, fake_llm)
+    app.state.client_assistant = ClientAssistant(retriever, fake_llm)
     app.state.client_source = source
     with TestClient(app) as client:
         yield client
@@ -76,10 +77,11 @@ def test_snapshot_refuses_the_admin(source):
     assert err.value.status == 403 and str(err.value) == "Clients only."
 
 
-def test_client_prompt_holds_the_projects_and_rules():
-    system = CLIENT_PROMPT.format_messages(data="YOUR QUOTE REQUESTS\n- R-1002", context="[1] FAQ", history=[], question="Hi")[0]
-    assert "R-1002" in system.content and "[1] FAQ" in system.content
-    assert "Never invent requests" in system.content and "can't change anything" in system.content
+def test_client_prompt_holds_the_projects_and_rules(retriever, fake_llm):
+    system = ClientAssistant(retriever, fake_llm).build_messages("Hi", [], "[1] FAQ", data="YOUR QUOTE REQUESTS\n- R-1002")[0]
+    fixed, guides = system.content
+    assert "YOUR PROJECTS (live)\nYOUR QUOTE REQUESTS\n- R-1002" in fixed["text"] and guides["text"] == "GUIDES\n[1] FAQ"
+    assert "Never invent requests" in fixed["text"] and "can't change anything" in fixed["text"]
 
 
 def test_client_chat_streams_for_a_client(chat_client):
@@ -87,7 +89,7 @@ def test_client_chat_streams_for_a_client(chat_client):
     response = chat_client.post("/api/assistant/client/chat", json={"message": "What's the status of my request?"})
     assert response.status_code == 200
     events = parse_sse(response.text)
-    assert events[0][0] == "sources" and events[-1] == ("done", {})
+    assert events[0][0] == "sources" and events[-1][0] == "done"
 
 
 def test_client_chat_needs_a_login(chat_client):
@@ -101,14 +103,15 @@ def test_client_chat_refuses_the_admin(chat_client):
     assert response.status_code == 403 and response.json()["detail"] == "Clients only."
 
 
-def test_client_chat_explains_when_the_server_is_down(settings, store, fake_llm):
+def test_client_chat_explains_when_the_server_is_down(settings, store, retriever, fake_llm):
     def down(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused", request=request)
 
     app = create_app(settings)
     app.state.store = store
-    app.state.assistant = Assistant(store, fake_llm)
-    app.state.client_assistant = ClientAssistant(store, fake_llm)
+    app.state.retriever = retriever
+    app.state.assistant = Assistant(retriever, fake_llm)
+    app.state.client_assistant = ClientAssistant(retriever, fake_llm)
     app.state.client_source = ClientDataSource("http://spring/api/client", transport=httpx.MockTransport(down))
     with TestClient(app) as client:
         client.cookies.set("token", JOHN)

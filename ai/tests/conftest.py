@@ -11,6 +11,7 @@ from app.config import AI_DIR, Settings
 from app.knowledge import load_guides, product_to_document
 from app.main import create_app
 from app.rag import Assistant
+from app.retrieval import HybridRetriever
 from app.store import make_vector_store, rebuild
 
 CATALOG = [
@@ -28,6 +29,10 @@ def settings(tmp_path):
         chroma_collection=f"test_{uuid.uuid4().hex[:8]}",  # a fresh collection per test
         rate_limit_per_minute=3,
         catalog_refresh_minutes=0,  # no background refresh calling a real server
+        guides_check_seconds=0,
+        rerank_model="",  # no model download
+        min_relevance=-1.0,  # fake embeddings give arbitrary scores, so no cutoff
+        assistant_db=tmp_path / "assistant.sqlite3",
     )
 
 
@@ -44,9 +49,20 @@ def fake_llm():
 
 
 @pytest.fixture
-def client(settings, store, fake_llm):
+def retriever(store, settings):
+    return HybridRetriever(store, top_k=settings.top_k, min_relevance=settings.min_relevance)
+
+
+@pytest.fixture
+def app(settings, store, retriever, fake_llm):
     app = create_app(settings)
     app.state.store = store
-    app.state.assistant = Assistant(store, fake_llm, settings.top_k)
+    app.state.retriever = retriever
+    app.state.assistant = Assistant(retriever, fake_llm)
+    return app
+
+
+@pytest.fixture
+def client(app):
     with TestClient(app) as client:
         yield client

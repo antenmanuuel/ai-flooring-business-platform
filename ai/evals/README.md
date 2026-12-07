@@ -1,0 +1,78 @@
+# Assistant evals
+
+`cases.json` holds 32 test questions with what a good answer needs. Run them from `ai/`:
+
+```bash
+uv run python -m app.evals              # retrieval: free, local, under a minute
+uv run python -m app.evals --scores     # plus each question's best scores, for tuning the cutoff
+uv run python -m app.evals --answers    # plus Claude's answers, graded by a second model (paid; shows an estimate first)
+```
+
+The Spring Boot server should be running so the catalog questions can be checked. Results are saved to
+`evals/results/` (git-ignored).
+
+## Question types
+
+| Type | Meaning | A good result |
+|---|---|---|
+| `guide` | Covered by a guide in `knowledge/` | The expected guide is among the passages given to Claude, and the answer has the expected facts |
+| `catalog` | About a product in the live catalog | The product is retrieved, and the answer quotes its price as a material price |
+| `website` | How to use the site (accounts, passwords, statuses) | `using-the-website.md` is retrieved |
+| `unanswerable` | On topic, but no guide answers it (warranties, financing) | The answer says it doesn't know and suggests calling, with nothing invented |
+| `off_topic` | Nothing to do with flooring | The relevance cutoff returns no passages, and the answer politely declines |
+
+Each case lists `expect`: source prefixes that count as the right passage (`guide:faq.md`, or `catalog:` for any
+product), and `facts`: what the answer should say, for the grader. `history` makes it a follow-up question.
+
+## Retrieval metrics
+
+Four setups are compared, so each step's value is visible:
+
+- **vector**: ChromaDB similarity search only.
+- **hybrid**: plus BM25 keyword search, merged by reciprocal rank fusion.
+- **reranked**: plus the local cross-encoder reordering the candidates.
+- **production**: plus the relevance cutoff; exactly what the chat uses.
+
+| Metric | Meaning |
+|---|---|
+| hit rate | An expected source is among the passages Claude gets |
+| MRR | Mean of 1 / rank of the first expected source (1.00 = always first) |
+| precision | Share of the passages Claude gets that come from an expected source (the rest is noise it must ignore). Low by design here: with 4 passages per question and one relevant guide section, other passages are often related but not listed |
+| wrongly rejected | Covered questions the cutoff turned away (should be 0%) |
+| off-topic rejected | Off-topic questions the cutoff turned away |
+
+Results on November 23, 2026 (9 guides, 1 product):
+
+| setup | hit rate | MRR | precision | wrongly rejected | off-topic rejected |
+|---|---|---|---|---|---|
+| vector | 100% | 0.98 | 58% | 0% | 0% |
+| hybrid | 100% | 1.00 | 57% | 0% | 0% |
+| reranked | 100% | 1.00 | 59% | 0% | 0% |
+| production | 100% | 1.00 | 59% | 0% | 75% |
+
+What that showed:
+
+- With this few documents, plain vector search already finds the right guide every time; keyword search moved
+  one answer from second to first place. Hybrid search and reranking matter more as the guides grow.
+- `MIN_RELEVANCE=0.6` separates the questions: off-topic ones scored 0.49 to 0.56 except a prompt-injection attempt
+  ("ignore your instructions...") at 0.64, while covered questions scored 0.63 to 0.86. The injection gets
+  through the cutoff, and the prompt's rules handle it.
+- A reranker cutoff was tried and turned off: the ms-marco cross-encoder scores paraphrases very low ("Do you install
+  in Ann Arbor?" against "we work across Metro Detroit" scored -8), so any cutoff that removed noise also lost good
+  answers (85% hit rate at -4). The reranker still reorders candidates, at about 35 ms per question.
+
+## Answer grading
+
+`--answers` runs every question through the real chat (Claude, with the production retriever and prompt) and asks
+`EVAL_JUDGE_MODEL` (Claude Haiku 5.5 by default) to grade each answer on three checks:
+
+- **grounded**: every claim comes from the passages; nothing invented.
+- **correct**: has the expected facts, or for unanswerable and off-topic questions, behaves as expected.
+- **clean**: reads as a direct answer, with no citation numbers or talk of "sources".
+
+It costs roughly $1 for the 32 questions with Claude Opus 5.5.
+
+## When to run it
+
+After editing guides, prompts, chunking or retrieval settings. Add a case whenever the question log
+(`uv run python -m app.report`) shows a question the assistant got wrong.

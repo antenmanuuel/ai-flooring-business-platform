@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import ChatAnswer from './ChatAnswer'
-import { streamChat } from './streamChat'
+import { sendFeedback, streamChat } from './streamChat'
 
 // How many earlier messages are sent along, so follow-up questions make sense.
 const HISTORY_LIMIT = 6
@@ -81,6 +81,8 @@ function AssistantChat({ variant = 'public' }) {
         history,
         signal: abortRef.current.signal,
         onToken: (token) => updateReply((reply) => ({ content: reply.content + token })),
+        // The finished answer's id, so it can be rated.
+        onDone: ({ id }) => updateReply(() => ({ id })),
       })
     } catch (err) {
       if (err.name === 'AbortError') return
@@ -155,6 +157,7 @@ function AssistantChat({ variant = 'public' }) {
               ) : (
                 busy && i === messages.length - 1 && <p className="text-muted">Thinking…</p>
               )}
+              {m.id && m.content && <Feedback answerId={m.id} />}
             </div>
           ),
         )}
@@ -185,6 +188,56 @@ function AssistantChat({ variant = 'public' }) {
         </button>
       </form>
     </section>
+  )
+}
+
+function ThumbIcon({ down = false }) {
+  return (
+    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className={`h-3.5 w-3.5 ${down ? 'rotate-180' : ''}`}>
+      <path d="M2 9.5A1.5 1.5 0 0 1 3.5 8h1A1.5 1.5 0 0 1 6 9.5v7A1.5 1.5 0 0 1 4.5 18h-1A1.5 1.5 0 0 1 2 16.5v-7Zm5.5 7.08V9.3c0-.4.12-.78.34-1.1l3.4-5.07A1.6 1.6 0 0 1 14.1 4l-.62 3H16a2 2 0 0 1 1.96 2.4l-1.2 6A2 2 0 0 1 14.8 17H8.92a1.5 1.5 0 0 1-1.42-.42Z" />
+    </svg>
+  )
+}
+
+// "Was this helpful?" under a finished answer. Ratings are logged with the question (ai/app/telemetry.py) so
+// weak answers and missing topics show up in the assistant's report.
+function Feedback({ answerId }) {
+  const [rating, setRating] = useState(null)
+  const [failed, setFailed] = useState(false)
+
+  async function rate(value) {
+    setRating(value)
+    setFailed(false)
+    try {
+      await sendFeedback(answerId, value)
+    } catch {
+      setRating(null)
+      setFailed(true)
+    }
+  }
+
+  const button = (value, label) => (
+    <button
+      type="button"
+      onClick={() => rate(value)}
+      aria-label={label}
+      aria-pressed={rating === value}
+      className={`rounded-md p-1 hover:bg-sand hover:text-copper ${rating === value ? 'text-copper' : ''}`}
+    >
+      <ThumbIcon down={value === 'down'} />
+    </button>
+  )
+
+  return (
+    <div className="mt-2 flex items-center gap-1 text-xs text-muted">
+      {rating ? (
+        <span role="status">Thanks for the feedback.</span>
+      ) : (
+        <span>{failed ? "Couldn't send that. Try again?" : 'Was this helpful?'}</span>
+      )}
+      {button('up', 'Helpful')}
+      {button('down', 'Not helpful')}
+    </div>
   )
 }
 

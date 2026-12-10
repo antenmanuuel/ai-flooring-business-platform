@@ -26,7 +26,7 @@ const reply = [
   ['sources', sources],
   ['token', 'Sweep often and use a damp mop [1]. '],
   ['token', 'White oak is $7.50 per sq ft [2].'],
-  ['done', {}],
+  ['done', { id: 'answer-1' }],
 ]
 
 afterEach(() => vi.unstubAllGlobals())
@@ -77,6 +77,29 @@ describe('AssistantChat', () => {
     expect(screen.queryByText(/\[\d\]/)).not.toBeInTheDocument()
     expect(screen.queryByText(/sources/i)).not.toBeInTheDocument()
     expect(screen.getByLabelText('Your question')).toHaveValue('')
+  })
+
+  it('lets the reader rate a finished answer', async () => {
+    const fetchMock = vi.fn(async (url) => (url === '/api/assistant/feedback' ? { ok: true, status: 204 } : sseResponse(reply)))
+    vi.stubGlobal('fetch', fetchMock)
+    await openChat()
+    await userEvent.type(screen.getByLabelText('Your question'), 'How do I clean oak?{Enter}')
+    await screen.findByText('Was this helpful?')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Not helpful' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Thanks for the feedback.')
+    expect(screen.getByRole('button', { name: 'Not helpful' })).toHaveAttribute('aria-pressed', 'true')
+    const [url, options] = fetchMock.mock.calls[1]
+    expect(url).toBe('/api/assistant/feedback')
+    expect(JSON.parse(options.body)).toEqual({ id: 'answer-1', rating: 'down' })
+  })
+
+  it('says so if a rating could not be sent', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url) => (url === '/api/assistant/feedback' ? { ok: false, status: 404, json: async () => ({}) } : sseResponse(reply))))
+    await openChat()
+    await userEvent.type(screen.getByLabelText('Your question'), 'Hi{Enter}')
+    await userEvent.click(await screen.findByRole('button', { name: 'Helpful' }))
+    expect(await screen.findByText("Couldn't send that. Try again?")).toBeInTheDocument()
   })
 
   it('sends earlier messages along so follow-ups make sense', async () => {

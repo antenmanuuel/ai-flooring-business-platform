@@ -56,8 +56,9 @@ def test_retrieval_metrics():
     assert metrics["off_topic_rejected"] == 0.5 and metrics["unanswerable_rejected"] is None
 
 
-def test_answer_cost_estimate_is_shown_in_dollars(settings):
-    assert 0 < estimate_cost(settings, 32) < 5
+def test_answer_cost_estimate_depends_on_the_model():
+    opus, haiku = estimate_cost("claude-opus-5-5", "claude-haiku-5-5", 32), estimate_cost("claude-haiku-5-5", "claude-haiku-5-5", 32)
+    assert 0 < haiku < opus < 5
 
 
 def test_report_summarizes_questions_cost_feedback_and_gaps(tmp_path, capsys):

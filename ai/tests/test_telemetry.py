@@ -3,7 +3,7 @@ import json
 from langchain_core.documents import Document
 
 from app.retrieval import Hit
-from app.telemetry import Prices, QuestionLog
+from app.telemetry import MODEL_PRICES, Prices, QuestionLog, cost_of
 
 
 def record(log: QuestionLog, id: str, **overrides):
@@ -21,6 +21,12 @@ def test_cost_counts_cache_reads_and_writes_at_their_own_prices():
     usage = {"input_tokens": 1000, "output_tokens": 100, "input_token_details": {"cache_read": 600, "cache_creation": 200}}
     assert prices.cost(usage) == round((200 * 4 + 600 * 0.2 + 200 * 5 + 100 * 20) / 1e6, 6)
     assert prices.cost(None) is None
+
+
+def test_cost_uses_each_models_price():
+    usage = {"input_tokens": 1_000_000, "output_tokens": 0}
+    assert cost_of("claude-haiku-5-5", usage) == 0.10 and cost_of("claude-opus-5-5", usage) == 4.0
+    assert cost_of("some-unknown-model", usage) is None and set(MODEL_PRICES) >= {"claude-sonnet-5-5"}
 
 
 def test_records_questions_with_their_sources_and_cost(tmp_path):

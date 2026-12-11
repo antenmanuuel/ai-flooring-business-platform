@@ -26,12 +26,12 @@ from pydantic import BaseModel, Field, field_validator
 
 from .admin_data import AdminAccessError, AdminDataSource
 from .client_data import ClientAccessError, ClientDataSource
-from .config import Settings, get_settings
+from .config import Settings, get_settings, model_for
 from .knowledge import fetch_catalog, guides_signature, load_catalog, load_guides
 from .rag import AdminAssistant, Assistant, ClientAssistant
 from .retrieval import HybridRetriever, LocalReranker
 from .store import count, make_embeddings, make_vector_store, rebuild, replace_catalog, replace_guides
-from .telemetry import Prices, QuestionLog
+from .telemetry import QuestionLog
 
 log = logging.getLogger("assistant")
 
@@ -93,10 +93,16 @@ class RateLimiter:
             del self.hits[key]
 
 
-def make_llm(settings: Settings):
+def make_llm(settings: Settings, model: str | None = None):
+    """Claude through LangChain. Thinking is billed as output tokens, so it's kept low (AI_EFFORT); Claude Haiku
+    models skip it entirely (allowed at effort high or below; Claude Opus 5.5 can't turn it off)."""
     from langchain_anthropic import ChatAnthropic
 
-    return ChatAnthropic(model=settings.ai_model, max_tokens=settings.ai_max_tokens, api_key=settings.anthropic_api_key)
+    model = model or settings.ai_model
+    options = {"effort": settings.ai_effort} if settings.ai_effort else {}
+    if model.startswith("claude-haiku") and settings.ai_effort in ("", "low", "medium", "high"):
+        options["thinking"] = {"type": "disabled"}
+    return ChatAnthropic(model=model, max_tokens=settings.ai_max_tokens, api_key=settings.anthropic_api_key, **options)
 
 
 def refresh_catalog(store, catalog_url: str) -> None:
@@ -146,8 +152,7 @@ def make_retriever(settings: Settings, store) -> HybridRetriever:
 
 
 def make_question_log(settings: Settings) -> QuestionLog:
-    prices = Prices(settings.price_input, settings.price_output, settings.price_cache_read, settings.price_cache_write)
-    return QuestionLog(settings.assistant_db, settings.log_question_text, settings.log_retention_days, prices)
+    return QuestionLog(settings.assistant_db, settings.log_question_text, settings.log_retention_days)
 
 
 @asynccontextmanager
@@ -168,10 +173,11 @@ async def lifespan(app: FastAPI):
     if not hasattr(app.state, "question_log"):
         app.state.question_log = make_question_log(settings)
     if not hasattr(app.state, "assistant") and settings.anthropic_api_key:
-        llm = make_llm(settings)
-        app.state.assistant = Assistant(app.state.retriever, llm, settings.prompt_cache)
-        app.state.admin_assistant = AdminAssistant(app.state.retriever, llm, settings.prompt_cache)
-        app.state.client_assistant = ClientAssistant(app.state.retriever, llm, settings.prompt_cache)
+        # Each assistant can use its own model (PUBLIC_MODEL, CLIENT_MODEL, ADMIN_MODEL).
+        for attr, cls in (("assistant", Assistant), ("client_assistant", ClientAssistant),
+                          ("admin_assistant", AdminAssistant)):
+            model = model_for(settings, cls.name)
+            setattr(app.state, attr, cls(app.state.retriever, make_llm(settings, model), settings.prompt_cache, model))
     if not hasattr(app.state, "admin_source"):
         app.state.admin_source = AdminDataSource(settings.admin_api_url)
     if not hasattr(app.state, "client_source"):
@@ -208,7 +214,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "status": "ok",
             "documents": count(app.state.store),
             "llmConfigured": getattr(app.state, "assistant", None) is not None,
-            "model": app.state.settings.ai_model,
+            "models": {name: model_for(app.state.settings, name) for name in ("public", "client", "admin")},
             "keywordSearch": app.state.retriever.keyword_search,
             "reranker": app.state.retriever.reranker is not None,
         }
@@ -329,7 +335,6 @@ async def events(app: FastAPI, assistant: Assistant, question: str, history: lis
         yield sse("error", {"error": "Sorry, something went wrong. Please try again."})
     finally:
         total_ms = int((time.monotonic() - started) * 1000)
-        settings = app.state.settings
         log.info("answered assistant=%s sources=%d first_token_ms=%s total_ms=%d tokens=%s/%s%s",
                  assistant.name, len(hits), first_token_ms, total_ms,
                  usage and usage.get("input_tokens"), usage and usage.get("output_tokens"),
@@ -338,7 +343,7 @@ async def events(app: FastAPI, assistant: Assistant, question: str, history: lis
         # when awaiting could be cancelled.
         try:
             app.state.question_log.record(
-                id=answer_id, assistant=assistant.name, model=settings.ai_model, question=question, hits=hits,
+                id=answer_id, assistant=assistant.name, model=assistant.model, question=question, hits=hits,
                 first_token_ms=first_token_ms, total_ms=total_ms, usage=usage, error=error)
         except Exception:  # never let logging break a chat
             log.exception("Could not log the question")

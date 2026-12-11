@@ -11,7 +11,17 @@ class Settings(BaseSettings):
 
     # Claude. Without a key the service still starts, and the chat says it isn't set up yet.
     anthropic_api_key: str | None = None
+    # The model for each assistant. Empty = AI_MODEL. Chosen with `uv run python -m app.evals --answers --model ...`
+    # (see evals/README.md): on the 32 test questions Claude Haiku 5.5 passed 31 to 32 at $0.00012 an answer,
+    # Claude Opus 5.5 30 at $0.006. So Haiku answers the high-traffic public and client chats; Anna's assistant,
+    # which drafts messages to clients (not covered by the evals) and gets little traffic, keeps Opus.
     ai_model: str = "claude-opus-5-5"
+    public_model: str = "claude-haiku-5-5"
+    client_model: str = "claude-haiku-5-5"
+    admin_model: str = ""
+    # How hard the model thinks before answering (low, medium, high). Thinking is billed as output tokens, and these
+    # are short answers from given passages, so low is enough. Claude Haiku models skip thinking entirely.
+    ai_effort: str = "low"
     ai_max_tokens: int = 1024
 
     # Where the knowledge comes from.
@@ -33,8 +43,9 @@ class Settings(BaseSettings):
     # (0 = never; rebuild with `uv run python -m app.ingest` instead).
     guides_check_seconds: float = 30
 
-    # Retrieval (app/retrieval.py). Passages given to Claude per question:
-    top_k: int = 4
+    # Retrieval (app/retrieval.py). Passages given to Claude per question (3 found the right guide as often as 4
+    # in the evals, with less text to pay for):
+    top_k: int = 3
     # Candidates taken from each search (vector and keyword) before merging and reranking.
     retrieval_candidates: int = 10
     # BM25 keyword search alongside vector search (better for product names and exact terms).
@@ -60,13 +71,6 @@ class Settings(BaseSettings):
     # Store the question text (useful to see what people ask; turn off if that's too personal).
     log_question_text: bool = True
     log_retention_days: int = 90
-    # Claude prices in US dollars per million tokens, for the cost estimates (Claude Opus 5.5's; update them
-    # when changing AI_MODEL).
-    price_input: float = 4.0
-    price_output: float = 20.0
-    price_cache_read: float = 0.20
-    price_cache_write: float = 5.0
-
     # The model that grades answers in `uv run python -m app.evals --answers`.
     eval_judge_model: str = "claude-haiku-5-5"
 
@@ -86,6 +90,11 @@ class Settings(BaseSettings):
     admin_rate_limit_per_day: int = 500
     # Thumbs up/down per visitor per minute.
     feedback_rate_limit_per_minute: int = 30
+
+
+def model_for(settings: Settings, assistant: str) -> str:
+    """The model an assistant ("public", "client" or "admin") uses."""
+    return getattr(settings, f"{assistant}_model") or settings.ai_model
 
 
 def get_settings() -> Settings:

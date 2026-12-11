@@ -41,7 +41,7 @@ Four setups are compared, so each step's value is visible:
 | wrongly rejected | Covered questions the cutoff turned away (should be 0%) |
 | off-topic rejected | Off-topic questions the cutoff turned away |
 
-Results on November 23, 2026 (9 guides, 1 product):
+Results on November 23, 2026 (9 guides, 1 product, 4 passages; with 3 passages the hit rate stayed 100% and precision rose to 65%, so `TOP_K` is now 3):
 
 | setup | hit rate | MRR | precision | wrongly rejected | off-topic rejected |
 |---|---|---|---|---|---|
@@ -70,7 +70,23 @@ What that showed:
 - **correct**: has the expected facts, or for unanswerable and off-topic questions, behaves as expected.
 - **clean**: reads as a direct answer, with no citation numbers or talk of "sources".
 
-It costs roughly $1 for the 32 questions with Claude Opus 5.5.
+Choose the answering model with `--model` (default: `PUBLIC_MODEL`). The grader is told the facts the assistant's
+instructions give it (the phone number, the quote rule), and that bold and bullet lists are fine; without that,
+it marked correct answers as invented or unclean.
+
+Results on November 23, 2026, same 32 questions and retriever (3 passages, effort `low`):
+
+| model | passed | grounded | correct | clean | cost per answer | per 1,000 answers |
+|---|---|---|---|---|---|---|
+| Claude Haiku 5.5 | 31/32 (32/32 on another run) | 97% | 100% | 100% | $0.00012 | $0.12 |
+| Claude Sonnet 5.5 | 32/32 | 100% | 100% | 100% | $0.0027 | $2.70 |
+| Claude Opus 5.5 | 30/32 | 97% | 97% | 100% | $0.0061 | $6.10 |
+
+Haiku's one miss added "use a felt pad" to an answer about rubber-backed rugs; Opus twice left "avoid solid
+hardwood" out of a follow-up about bathrooms. For these short answers from given passages the cheapest model is
+as good, so `PUBLIC_MODEL` and `CLIENT_MODEL` default to Claude Haiku 5.5. Anna's assistant keeps `AI_MODEL`
+(Claude Opus 5.5): drafting messages to clients isn't covered by these questions, and it gets little traffic.
+Grading a model costs about $0.20 for Opus and under a cent for Haiku.
 
 ## When to run it
 

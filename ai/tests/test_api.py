@@ -19,7 +19,8 @@ def parse_sse(text: str) -> list[tuple[str, object]]:
 def test_health_reports_index_size_and_model(client):
     body = client.get("/api/assistant/health").json()
     assert body["status"] == "ok" and body["documents"] > 20 and body["llmConfigured"] is True
-    assert body["model"] == "claude-opus-5-5"
+    # The busy chats use the cheap model; Anna's falls back to AI_MODEL.
+    assert body["models"] == {"public": "claude-haiku-5-5", "client": "claude-haiku-5-5", "admin": "claude-opus-5-5"}
 
 
 def test_chat_streams_sources_tokens_and_done(client):
@@ -32,12 +33,33 @@ def test_chat_streams_sources_tokens_and_done(client):
     assert events[-1][0] == "done" and len(events[-1][1]["id"]) == 32
 
 
+def test_each_assistant_can_use_its_own_model(settings, store):
+    custom = settings.model_copy(update={"public_model": "", "client_model": "claude-sonnet-5-5", "admin_model": "claude-haiku-5-5"})
+    with TestClient(create_app_with(custom, store)) as client:
+        assert client.get("/api/assistant/health").json()["models"] == {
+            "public": "claude-opus-5-5", "client": "claude-sonnet-5-5", "admin": "claude-haiku-5-5"}
+
+
+def create_app_with(settings, store):
+    app = create_app(settings)
+    app.state.store = store
+    return app
+
+
+def test_llm_settings_per_model(settings):
+    from app.main import make_llm
+    haiku = make_llm(settings, "claude-haiku-5-5")
+    assert haiku.model == "claude-haiku-5-5" and haiku.thinking == {"type": "disabled"} and haiku.reasoning_effort == "low"
+    opus = make_llm(settings)  # Claude Opus 5.5 can't turn thinking off: only the effort is lowered
+    assert opus.model == "claude-opus-5-5" and opus.thinking is None and opus.reasoning_effort == "low"
+
+
 def test_each_answer_is_logged_and_can_be_rated(app, client):
     response = client.post("/api/assistant/chat", json={"message": "How do I clean hardwood?"})
     answer_id = parse_sse(response.text)[-1][1]["id"]
     [row] = app.state.question_log.rows("SELECT * FROM question")
     assert row["id"] == answer_id and row["assistant"] == "public" and row["question"] == "How do I clean hardwood?"
-    assert row["had_sources"] == 1 and len(json.loads(row["retrieved"])) == 4 and row["error"] is None
+    assert row["had_sources"] == 1 and len(json.loads(row["retrieved"])) == 3 and row["error"] is None
     assert row["total_ms"] >= 0 and row["first_token_ms"] is not None
 
     assert client.post("/api/assistant/feedback", json={"id": answer_id, "rating": "down"}).status_code == 204

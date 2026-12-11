@@ -26,11 +26,12 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from .config import AI_DIR, Settings, get_settings
+from .config import AI_DIR, Settings, get_settings, model_for
 from .knowledge import fetch_catalog, load_guides
 from .rag import Assistant, format_sources
 from .retrieval import HybridRetriever, LocalReranker
 from .store import make_embeddings, make_vector_store, rebuild
+from .telemetry import MODEL_PRICES, cost_of
 
 CASES_FILE = AI_DIR / "evals" / "cases.json"
 RESULTS_DIR = AI_DIR / "evals" / "results"
@@ -165,12 +166,18 @@ class Grade(BaseModel):
                                       "one: says it doesn't know and suggests calling or requesting a quote. For "
                                       "an off-topic one: politely declines and says what it can help with.")
     clean: bool = Field(description="Reads as a direct answer to a customer: no citation numbers like [1], no "
-                                    "mention of 'sources', 'guides' or 'documents', no headings or tables.")
+                                    "mention of 'sources', 'guides' or 'documents', no headings or tables. "
+                                    "**Bold** words and '- ' bullet lists are fine: the chat renders them.")
     notes: str = Field(description="One short sentence explaining any failure, or 'ok'.")
 
 
 JUDGE_PROMPT = """You grade answers from a flooring company's website assistant. The assistant must answer only \
 from the sources it was given, stay on the topic of flooring and the company, and write for a customer.
+
+Besides the sources, the assistant's instructions give it these facts, which count as grounded: the company is \
+Anna Flooring in Metro Detroit, owned by Anna; its phone number is (313) 555-0142; customers can request a quote \
+on the site; catalog prices are material prices before installation, and a final price comes from Anna's \
+itemized quote.
 
 Question type: {type}
 Question: {question}
@@ -188,18 +195,19 @@ Grade it."""
 EST_ANSWER_INPUT, EST_ANSWER_OUTPUT, EST_JUDGE_INPUT, EST_JUDGE_OUTPUT = 2500, 600, 2500, 150
 
 
-def estimate_cost(settings: Settings, cases: int) -> float:
-    answer = cases * (EST_ANSWER_INPUT * settings.price_input + EST_ANSWER_OUTPUT * settings.price_output) / 1e6
-    judge = cases * (EST_JUDGE_INPUT * 1.0 + EST_JUDGE_OUTPUT * 5.0) / 1e6  # Haiku 5.5 is far cheaper; an upper bound
-    return answer + judge
+def estimate_cost(model: str, judge_model: str, cases: int) -> float:
+    unknown = MODEL_PRICES["claude-opus-5-5"]  # assume the dearest for models without a listed price
+    answer, judge = MODEL_PRICES.get(model, unknown), MODEL_PRICES.get(judge_model, unknown)
+    return cases * (EST_ANSWER_INPUT * answer.input + EST_ANSWER_OUTPUT * answer.output
+                    + EST_JUDGE_INPUT * judge.input + EST_JUDGE_OUTPUT * judge.output) / 1e6
 
 
-async def grade_answers(settings: Settings, retriever: HybridRetriever, cases: list[Case]) -> list[dict]:
+async def grade_answers(settings: Settings, model: str, retriever: HybridRetriever, cases: list[Case]) -> list[dict]:
     from langchain_anthropic import ChatAnthropic
 
     from .main import make_llm
 
-    assistant = Assistant(retriever, make_llm(settings), settings.prompt_cache)
+    assistant = Assistant(retriever, make_llm(settings, model), settings.prompt_cache, model)
     judge = ChatAnthropic(model=settings.eval_judge_model, max_tokens=1024, api_key=settings.anthropic_api_key) \
         .with_structured_output(Grade, method="json_schema")
     rows = []
@@ -215,7 +223,8 @@ async def grade_answers(settings: Settings, retriever: HybridRetriever, cases: l
         grade: Grade = await judge.ainvoke(JUDGE_PROMPT.format(
             type=case.type, question=case.question, facts="; ".join(case.facts), sources=context, answer=answer))
         rows.append({"id": case.id, "type": case.type, "question": case.question, "answer": answer,
-                     "sources": [h.source for h in hits], "usage": usage, **grade.model_dump()})
+                     "sources": [h.source for h in hits], "usage": usage,
+                     "cost_usd": cost_of(model, usage), **grade.model_dump()})
         mark = "pass" if grade.grounded and grade.correct and grade.clean else "FAIL"
         print(f"  {mark}  {case.id:<20} {grade.notes}", flush=True)
     return rows
@@ -226,8 +235,13 @@ def print_answers(rows: list[dict]) -> None:
         return sum(r[key] for r in rows) / len(rows)
 
     passed = sum(r["grounded"] and r["correct"] and r["clean"] for r in rows)
+    costs = [r["cost_usd"] for r in rows if r["cost_usd"] is not None]
+    outputs = [r["usage"]["output_tokens"] for r in rows if r["usage"]]
     print(f"\nanswers: {passed}/{len(rows)} passed | grounded {share('grounded'):.0%} | correct {share('correct'):.0%}"
           f" | clean {share('clean'):.0%}")
+    if costs:
+        print(f"cost: ${sum(costs):.4f} for {len(costs)} answers (${sum(costs) / len(costs):.5f} each, "
+              f"{sum(outputs) / len(outputs):.0f} output tokens on average)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -235,6 +249,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scores", action="store_true", help="print each question's best scores")
     parser.add_argument("--answers", action="store_true", help="also grade Claude's answers (paid)")
     parser.add_argument("--yes", action="store_true", help="run --answers without asking")
+    parser.add_argument("--model", help="the model that answers in --answers (default: PUBLIC_MODEL or AI_MODEL)")
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -257,12 +272,14 @@ def main(argv: list[str] | None = None) -> int:
         if not settings.anthropic_api_key:
             print("\n--answers needs ANTHROPIC_API_KEY in ai/.env.")
             return 1
-        estimate = estimate_cost(settings, len(cases))
-        print(f"\nGrading answers calls {settings.ai_model} once per question and {settings.eval_judge_model} once "
+        model = args.model or model_for(settings, "public")
+        estimate = estimate_cost(model, settings.eval_judge_model, len(cases))
+        print(f"\nGrading answers calls {model} once per question and {settings.eval_judge_model} once "
               f"to grade each answer: about ${estimate:.2f} for {len(cases)} questions.")
         if not args.yes and input("Run it? [y/N] ").strip().lower() != "y":
             return 0
-        rows = asyncio.run(grade_answers(settings, setups["production"], cases))
+        rows = asyncio.run(grade_answers(settings, model, setups["production"], cases))
+        report["answer_model"] = model
         print_answers(rows)
         report["answers"] = rows
 

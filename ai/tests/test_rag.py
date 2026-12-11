@@ -40,7 +40,7 @@ def test_stream_sends_hits_and_sources_first_then_the_answer_then_usage(retrieve
         return [e async for e in Assistant(retriever, fake_llm).stream("How do I clean hardwood?", [])]
 
     events = asyncio.run(collect())
-    assert [k for k, _ in events[:2]] == ["hits", "sources"] and len(events[1][1]) == 4
+    assert [k for k, _ in events[:2]] == ["hits", "sources"] and len(events[1][1]) == 3
     assert "".join(v for k, v in events if k == "token") == "Sweep often and use a damp mop [1]."
     assert events[-1] == ("usage", None)  # the fake model reports no usage
 

@@ -108,10 +108,12 @@ class Assistant:
     data_heading: str | None = None  # the client and admin assistants add their live data under this
     sources_heading = "SOURCES"
 
-    def __init__(self, retriever: HybridRetriever, llm: BaseChatModel, cache_prompt: bool = True):
+    def __init__(self, retriever: HybridRetriever, llm: BaseChatModel, cache_prompt: bool = True,
+                 model: str | None = None):
         self.retriever = retriever
         self.llm = llm
         self.cache_prompt = cache_prompt
+        self.model = model  # logged with each answer, for the cost estimate
 
     @staticmethod
     def search_query(question: str, history: list[dict]) -> str:

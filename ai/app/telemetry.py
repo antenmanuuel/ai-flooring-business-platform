@@ -45,13 +45,12 @@ MAX_QUESTION_CHARS = 500
 
 @dataclass(frozen=True)
 class Prices:
-    """US dollars per million tokens. Defaults are Claude Opus 5.5's ($4 input, $20 output, $0.20 cache reads,
-    $5 for 5-minute cache writes); change them with the model (PRICE_* settings)."""
+    """US dollars per million tokens: input, output, cache reads, 5-minute cache writes (1.25x input)."""
 
-    input: float = 4.0
-    output: float = 20.0
-    cache_read: float = 0.20
-    cache_write: float = 5.0
+    input: float
+    output: float
+    cache_read: float
+    cache_write: float
 
     def cost(self, usage: dict | None) -> float | None:
         """The cost of one answer from LangChain usage metadata, whose input_tokens includes cached tokens."""
@@ -62,6 +61,20 @@ class Prices:
         total = (plain_input * self.input + (usage.get("output_tokens") or 0) * self.output
                  + read * self.cache_read + write * self.cache_write)
         return round(total / 1_000_000, 6)
+
+
+# Published prices (November 2026). Claude Haiku 5.5's are for prompts up to 100K tokens; its cache prices follow
+# the usual 0.1x read / 1.25x write rule. Models not listed get no cost estimate.
+MODEL_PRICES = {
+    "claude-opus-5-5": Prices(4.0, 20.0, 0.20, 5.0),
+    "claude-sonnet-5-5": Prices(2.0, 10.0, 0.10, 2.5),
+    "claude-haiku-5-5": Prices(0.10, 0.50, 0.01, 0.125),
+}
+
+
+def cost_of(model: str | None, usage: dict | None) -> float | None:
+    prices = MODEL_PRICES.get(model or "")
+    return prices.cost(usage) if prices else None
 
 
 def cache_tokens(usage: dict) -> tuple[int, int]:
@@ -79,11 +92,9 @@ def now() -> str:
 class QuestionLog:
     """Thread-safe; one connection shared by the app. path=None turns logging off."""
 
-    def __init__(self, path: Path | None, keep_question_text: bool = True, retention_days: int = 90,
-                 prices: Prices = Prices()):
+    def __init__(self, path: Path | None, keep_question_text: bool = True, retention_days: int = 90):
         self.keep_question_text = keep_question_text
         self.retention_days = retention_days
-        self.prices = prices
         self.lock = threading.Lock()
         self.db = None
         if path:
@@ -109,7 +120,7 @@ class QuestionLog:
         row = (id, now(), assistant, model, question[:MAX_QUESTION_CHARS] if self.keep_question_text else None,
                json.dumps(retrieved), int(bool(hits)), first_token_ms, total_ms,
                usage.get("input_tokens") if usage else None, usage.get("output_tokens") if usage else None,
-               read, write, self.prices.cost(usage), error)
+               read, write, cost_of(model, usage), error)
         with self.lock:
             self.db.execute("INSERT INTO question VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
             self.db.commit()

@@ -31,6 +31,7 @@ from .knowledge import fetch_catalog, guides_signature, load_catalog, load_guide
 from .rag import AdminAssistant, Assistant, ClientAssistant
 from .retrieval import HybridRetriever, LocalReranker
 from .store import count, make_embeddings, make_vector_store, rebuild, replace_catalog, replace_guides
+from .guardrails import Guardrails
 from .telemetry import QuestionLog
 
 log = logging.getLogger("assistant")
@@ -151,6 +152,16 @@ def make_retriever(settings: Settings, store) -> HybridRetriever:
                            min_relevance=settings.min_relevance, min_rerank_score=settings.min_rerank_score)
 
 
+def make_guardrails(settings: Settings) -> Guardrails | None:
+    """The guard checks call Claude directly through the official Anthropic SDK (not LangChain)."""
+    if not settings.guardrails:
+        return None
+    from anthropic import AsyncAnthropic
+
+    return Guardrails(AsyncAnthropic(api_key=settings.anthropic_api_key), settings.guard_model,
+                      check_public_answers=settings.guard_public_answers)
+
+
 def make_question_log(settings: Settings) -> QuestionLog:
     return QuestionLog(settings.assistant_db, settings.log_question_text, settings.log_retention_days)
 
@@ -173,11 +184,13 @@ async def lifespan(app: FastAPI):
     if not hasattr(app.state, "question_log"):
         app.state.question_log = make_question_log(settings)
     if not hasattr(app.state, "assistant") and settings.anthropic_api_key:
+        guardrails = make_guardrails(settings)
         # Each assistant can use its own model (PUBLIC_MODEL, CLIENT_MODEL, ADMIN_MODEL).
         for attr, cls in (("assistant", Assistant), ("client_assistant", ClientAssistant),
                           ("admin_assistant", AdminAssistant)):
             model = model_for(settings, cls.name)
-            setattr(app.state, attr, cls(app.state.retriever, make_llm(settings, model), settings.prompt_cache, model))
+            setattr(app.state, attr, cls(app.state.retriever, make_llm(settings, model), settings.prompt_cache, model,
+                                         guardrails))
     if not hasattr(app.state, "admin_source"):
         app.state.admin_source = AdminDataSource(settings.admin_api_url)
     if not hasattr(app.state, "client_source"):
@@ -217,6 +230,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "models": {name: model_for(app.state.settings, name) for name in ("public", "client", "admin")},
             "keywordSearch": app.state.retriever.keyword_search,
             "reranker": app.state.retriever.reranker is not None,
+            "guardrails": app.state.settings.guard_model if app.state.settings.guardrails else None,
         }
 
     @app.post("/api/assistant/chat")
@@ -315,13 +329,19 @@ async def events(app: FastAPI, assistant: Assistant, question: str, history: lis
     answer_id = uuid.uuid4().hex
     started = time.monotonic()
     first_token_ms = None
-    hits, usage, error = [], None, None
+    hits, usage, error, guardrail, guard_usage = [], None, None, None, []
     try:
         async for kind, value in assistant.stream(question, history, data):
             if kind == "hits":
                 hits = value
             elif kind == "usage":
                 usage = value
+            elif kind == "guardrail":
+                guardrail = value
+            elif kind == "guard_usage":
+                guard_usage = value
+            elif kind == "replace":  # a streamed answer failed a check: the chat swaps in this text
+                yield sse("replace", {"text": value})
             elif kind == "sources":
                 yield sse("sources", [asdict(s) for s in value])
             else:
@@ -335,16 +355,17 @@ async def events(app: FastAPI, assistant: Assistant, question: str, history: lis
         yield sse("error", {"error": "Sorry, something went wrong. Please try again."})
     finally:
         total_ms = int((time.monotonic() - started) * 1000)
-        log.info("answered assistant=%s sources=%d first_token_ms=%s total_ms=%d tokens=%s/%s%s",
+        log.info("answered assistant=%s sources=%d first_token_ms=%s total_ms=%d tokens=%s/%s%s%s",
                  assistant.name, len(hits), first_token_ms, total_ms,
                  usage and usage.get("input_tokens"), usage and usage.get("output_tokens"),
-                 " error" if error else "")
+                 f" guardrail={guardrail}" if guardrail else "", " error" if error else "")
         # Written directly (one small SQLite insert): this also runs when the reader closes the chat mid-answer,
         # when awaiting could be cancelled.
         try:
             app.state.question_log.record(
                 id=answer_id, assistant=assistant.name, model=assistant.model, question=question, hits=hits,
-                first_token_ms=first_token_ms, total_ms=total_ms, usage=usage, error=error)
+                first_token_ms=first_token_ms, total_ms=total_ms, usage=usage, error=error, guardrail=guardrail,
+                guard_usage=guard_usage)
         except Exception:  # never let logging break a chat
             log.exception("Could not log the question")
 

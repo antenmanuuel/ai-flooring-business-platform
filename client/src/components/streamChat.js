@@ -1,8 +1,9 @@
 // Sends a question to the AI assistant and reads its streamed reply. `endpoint` is
 // /api/assistant/chat (public) or /api/assistant/admin/chat (Anna's; the login cookie goes along).
 // The reply is Server-Sent Events: "sources" once, then "token" pieces of the answer, then "done" with
-// the answer's id (or "error"). Calls onSources(list), onToken(text) and onDone({ id }) as they arrive.
-export async function streamChat({ endpoint = '/api/assistant/chat', message, history, onSources, onToken, onDone, signal }) {
+// the answer's id (or "error"). "replace" means the answer so far failed a safety check and must be swapped for
+// the given text. Calls onSources(list), onToken(text), onReplace(text) and onDone({ id }) as they arrive.
+export async function streamChat({ endpoint = '/api/assistant/chat', message, history, onSources, onToken, onReplace, onDone, signal }) {
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -28,6 +29,7 @@ export async function streamChat({ endpoint = '/api/assistant/chat', message, hi
       const event = parseEvent(raw)
       if (event?.type === 'sources') onSources?.(event.data)
       else if (event?.type === 'token') onToken(event.data)
+      else if (event?.type === 'replace') onReplace?.(event.data.text)
       else if (event?.type === 'done') onDone?.(event.data)
       else if (event?.type === 'error') throw new Error(event.data.error)
     }

@@ -79,6 +79,20 @@ describe('AssistantChat', () => {
     expect(screen.getByLabelText('Your question')).toHaveValue('')
   })
 
+  it('swaps in the safe text when a streamed answer fails a safety check', async () => {
+    const withdrawn = [
+      ['sources', []],
+      ['token', 'You can read more at '],
+      ['replace', { text: "Sorry, I can't help with that here." }],
+      ['done', { id: 'answer-2' }],
+    ]
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse(withdrawn)))
+    await openChat()
+    await userEvent.type(screen.getByLabelText('Your question'), 'More?{Enter}')
+    expect(await screen.findByText("Sorry, I can't help with that here.")).toBeInTheDocument()
+    expect(screen.queryByText(/read more at/)).not.toBeInTheDocument()
+  })
+
   it('lets the reader rate a finished answer', async () => {
     const fetchMock = vi.fn(async (url) => (url === '/api/assistant/feedback' ? { ok: true, status: 204 } : sseResponse(reply)))
     vi.stubGlobal('fetch', fetchMock)

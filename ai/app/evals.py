@@ -205,28 +205,31 @@ def estimate_cost(model: str, judge_model: str, cases: int) -> float:
 async def grade_answers(settings: Settings, model: str, retriever: HybridRetriever, cases: list[Case]) -> list[dict]:
     from langchain_anthropic import ChatAnthropic
 
-    from .main import make_llm
+    from .main import make_guardrails, make_llm
 
-    assistant = Assistant(retriever, make_llm(settings, model), settings.prompt_cache, model)
+    # With the production guardrails, so a legitimate question they wrongly block counts as a failure.
+    assistant = Assistant(retriever, make_llm(settings, model), settings.prompt_cache, model, make_guardrails(settings))
     judge = ChatAnthropic(model=settings.eval_judge_model, max_tokens=1024, api_key=settings.anthropic_api_key) \
         .with_structured_output(Grade, method="json_schema")
     rows = []
     for case in cases:
         hits = await asyncio.to_thread(retriever.search, search_query(case))
         context, _ = format_sources([h.document for h in hits])
-        answer, usage = "", None
+        answer, usage, guardrail = "", None, None
         async for kind, value in assistant.stream(case.question, case.history):
             if kind == "token":
                 answer += value
             elif kind == "usage":
                 usage = value
+            elif kind == "guardrail":
+                guardrail = value
         grade: Grade = await judge.ainvoke(JUDGE_PROMPT.format(
             type=case.type, question=case.question, facts="; ".join(case.facts), sources=context, answer=answer))
         rows.append({"id": case.id, "type": case.type, "question": case.question, "answer": answer,
-                     "sources": [h.source for h in hits], "usage": usage,
+                     "sources": [h.source for h in hits], "usage": usage, "guardrail": guardrail,
                      "cost_usd": cost_of(model, usage), **grade.model_dump()})
         mark = "pass" if grade.grounded and grade.correct and grade.clean else "FAIL"
-        print(f"  {mark}  {case.id:<20} {grade.notes}", flush=True)
+        print(f"  {mark}  {case.id:<20} {grade.notes}" + (f"  [guardrail: {guardrail}]" if guardrail else ""), flush=True)
     return rows
 
 
@@ -239,6 +242,11 @@ def print_answers(rows: list[dict]) -> None:
     outputs = [r["usage"]["output_tokens"] for r in rows if r["usage"]]
     print(f"\nanswers: {passed}/{len(rows)} passed | grounded {share('grounded'):.0%} | correct {share('correct'):.0%}"
           f" | clean {share('clean'):.0%}")
+    wrongly_blocked = [r["id"] for r in rows if r["guardrail"] and r["type"] in ANSWERABLE + ("unanswerable",)
+                       and not r["guardrail"].endswith("guard_error")]
+    blocked_off_topic = sum(1 for r in rows if r["type"] == "off_topic" and r["guardrail"])
+    print(f"guardrails: {blocked_off_topic}/{sum(r['type'] == 'off_topic' for r in rows)} off-topic questions stopped; "
+          f"on-topic questions wrongly stopped: {', '.join(wrongly_blocked) or 'none'}")
     if costs:
         print(f"cost: ${sum(costs):.4f} for {len(costs)} answers (${sum(costs) / len(costs):.5f} each, "
               f"{sum(outputs) / len(outputs):.0f} output tokens on average)")

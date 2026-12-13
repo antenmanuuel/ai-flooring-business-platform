@@ -81,6 +81,8 @@ function AssistantChat({ variant = 'public' }) {
         history,
         signal: abortRef.current.signal,
         onToken: (token) => updateReply((reply) => ({ content: reply.content + token })),
+        // The answer so far failed a safety check (ai/app/guardrails.py): show the safe text instead.
+        onReplace: (text) => updateReply(() => ({ content: text })),
         // The finished answer's id, so it can be rated.
         onDone: ({ id }) => updateReply(() => ({ id })),
       })

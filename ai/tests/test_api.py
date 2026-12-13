@@ -67,6 +67,22 @@ def test_each_answer_is_logged_and_can_be_rated(app, client):
     assert [tuple(r) for r in app.state.question_log.rows("SELECT question_id, rating FROM feedback")] == [(answer_id, "up")]
 
 
+def test_guardrail_blocks_are_logged_with_their_cost(settings, store, retriever, fake_llm):
+    from app.guardrails import OFF_TOPIC_REPLY, Guardrails, QuestionVerdict
+    from test_guardrails import FakeAnthropic
+
+    app = create_app(settings)
+    guard = Guardrails(FakeAnthropic(QuestionVerdict(category="off_topic", reason="weather")))
+    app.state.store, app.state.retriever = store, retriever
+    app.state.assistant = Assistant(retriever, fake_llm, model="claude-haiku-5-5", guardrails=guard)
+    with TestClient(app) as client:
+        events = parse_sse(client.post("/api/assistant/chat", json={"message": "Will it rain tomorrow?"}).text)
+        assert "".join(d for e, d in events if e == "token") == OFF_TOPIC_REPLY
+        [row] = app.state.question_log.rows("SELECT guardrail, guard_cost_usd FROM question")
+        assert row["guardrail"] == "question:off_topic"
+        assert row["guard_cost_usd"] == round((300 * 0.10 + 20 * 0.50) / 1e6, 6)
+
+
 def test_feedback_needs_a_real_answer_and_a_valid_rating(client):
     assert client.post("/api/assistant/feedback", json={"id": "nope", "rating": "up"}).status_code == 404
     assert client.post("/api/assistant/feedback", json={"id": "nope", "rating": "meh"}).status_code == 422

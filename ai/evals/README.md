@@ -88,6 +88,12 @@ as good, so `PUBLIC_MODEL` and `CLIENT_MODEL` default to Claude Haiku 5.5. Anna'
 (Claude Opus 5.5): drafting messages to clients isn't covered by these questions, and it gets little traffic.
 Grading a model costs about $0.20 for Opus and under a cent for Haiku.
 
+The answers are produced with the production guardrails (`app/guardrails.py`), and the run reports how many
+off-topic questions they stopped and which on-topic ones they wrongly stopped. On November 23, 2026, with Claude
+Haiku 5.5: 32/32 passed, 4/4 off-topic questions stopped, none wrongly stopped. (A first version of the question check
+treated a visitor's "How do I cancel my request?" as asking for account data; its rules now say anyone may ask how to
+do things on the site.)
+
 ## When to run it
 
 After editing guides, prompts, chunking or retrieval settings. Add a case whenever the question log

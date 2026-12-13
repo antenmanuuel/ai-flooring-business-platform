@@ -30,7 +30,9 @@ CREATE TABLE IF NOT EXISTS question (
     cache_read_tokens INTEGER,
     cache_write_tokens INTEGER,
     cost_usd REAL,
-    error TEXT
+    error TEXT,
+    guardrail TEXT,                    -- the check that blocked something, e.g. answer:personal_info (app/guardrails.py)
+    guard_cost_usd REAL                -- what the guard checks cost
 );
 CREATE INDEX IF NOT EXISTS question_created_at ON question (created_at);
 CREATE TABLE IF NOT EXISTS feedback (
@@ -103,14 +105,24 @@ class QuestionLog:
             self.db.row_factory = sqlite3.Row
             self.db.execute("PRAGMA foreign_keys = ON")
             self.db.executescript(SCHEMA)
+            self._add_missing_columns()
             self.prune()
+
+    def _add_missing_columns(self) -> None:
+        """Logs created before a column existed get it added (SQLite's CREATE TABLE IF NOT EXISTS won't)."""
+        existing = {row["name"] for row in self.db.execute("PRAGMA table_info(question)")}
+        for column, kind in (("guardrail", "TEXT"), ("guard_cost_usd", "REAL")):
+            if column not in existing:
+                self.db.execute(f"ALTER TABLE question ADD COLUMN {column} {kind}")
+        self.db.commit()
 
     @property
     def enabled(self) -> bool:
         return self.db is not None
 
     def record(self, *, id: str, assistant: str, model: str | None, question: str, hits: list,
-               first_token_ms: int | None, total_ms: int | None, usage: dict | None, error: str | None) -> None:
+               first_token_ms: int | None, total_ms: int | None, usage: dict | None, error: str | None,
+               guardrail: str | None = None, guard_usage: list[tuple[str, dict]] = ()) -> None:
         if not self.enabled:
             return
         read, write = cache_tokens(usage) if usage else (None, None)
@@ -120,9 +132,13 @@ class QuestionLog:
         row = (id, now(), assistant, model, question[:MAX_QUESTION_CHARS] if self.keep_question_text else None,
                json.dumps(retrieved), int(bool(hits)), first_token_ms, total_ms,
                usage.get("input_tokens") if usage else None, usage.get("output_tokens") if usage else None,
-               read, write, cost_of(model, usage), error)
+               read, write, cost_of(model, usage), error, guardrail,
+               round(sum(cost_of(m, u) or 0 for m, u in guard_usage), 6) if guard_usage else None)
         with self.lock:
-            self.db.execute("INSERT INTO question VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
+            self.db.execute(
+                "INSERT INTO question (id, created_at, assistant, model, question, retrieved, had_sources, first_token_ms, "
+                "total_ms, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, error, "
+                "guardrail, guard_cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
             self.db.commit()
 
     def feedback(self, question_id: str, rating: str) -> bool:

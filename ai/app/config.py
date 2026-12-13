@@ -61,6 +61,15 @@ class Settings(BaseSettings):
     min_relevance: float = 0.6
     min_rerank_score: float | None = None
 
+    # Guardrails (app/guardrails.py): pattern checks plus a Claude check of each question and answer in the public
+    # and client chats, through the Anthropic SDK on GUARD_MODEL. Off = the answering model's own rules only.
+    guardrails: bool = True
+    guard_model: str = "claude-haiku-5-5"
+    # Claude's check of the finished answer in the public chat. Off by default: that prompt holds no personal data and
+    # its question was already checked, so the pattern checks cover it, and the extra call made answers about twice
+    # as slow (about 1 s more). The client chat, whose prompt holds the client's data, always gets it.
+    guard_public_answers: bool = False
+
     # Prompt caching: the fixed part of the system prompt (rules and live data) is cached by Claude for
     # 5 minutes, so follow-up questions cost less.
     prompt_cache: bool = True

@@ -1,11 +1,11 @@
 from langchain_core.documents import Document
+from test_telemetry import record
 
 from app.config import AI_DIR
 from app.evals import Case, estimate_cost, first_match, load_cases, score_retrieval
 from app.report import print_summary, summarize
 from app.retrieval import Hit
 from app.telemetry import QuestionLog
-from test_telemetry import record
 
 
 class FakeRetriever:
@@ -44,12 +44,14 @@ def test_retrieval_metrics():
         Case("c", "off_topic", "weather?"),
         Case("d", "off_topic", "recipe?"),
     ]
-    retriever = FakeRetriever({
-        "clean wood?": ["guide:faq.md", "guide:hardwood-care.md"],  # found at rank 2, half the passages relevant
-        "grout?": [],  # wrongly rejected
-        "weather?": [],  # correctly rejected
-        "recipe?": ["guide:faq.md"],
-    })
+    retriever = FakeRetriever(
+        {
+            "clean wood?": ["guide:faq.md", "guide:hardwood-care.md"],  # found at rank 2, half the passages relevant
+            "grout?": [],  # wrongly rejected
+            "weather?": [],  # correctly rejected
+            "recipe?": ["guide:faq.md"],
+        }
+    )
     metrics = score_retrieval(retriever, cases)
     assert metrics["hit_rate"] == 0.5 and metrics["mrr"] == 0.25
     assert metrics["precision"] == 0.5 and metrics["wrongly_rejected"] == 0.5
@@ -57,7 +59,10 @@ def test_retrieval_metrics():
 
 
 def test_answer_cost_estimate_depends_on_the_model():
-    opus, haiku = estimate_cost("claude-opus-5-5", "claude-haiku-5-5", 32), estimate_cost("claude-haiku-5-5", "claude-haiku-5-5", 32)
+    opus, haiku = (
+        estimate_cost("claude-opus-5-5", "claude-haiku-5-5", 32),
+        estimate_cost("claude-haiku-5-5", "claude-haiku-5-5", 32),
+    )
     assert 0 < haiku < opus < 5
 
 

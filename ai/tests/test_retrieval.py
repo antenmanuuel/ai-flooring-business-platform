@@ -13,7 +13,11 @@ DOCS = [
     doc("Sweep or vacuum hardwood floors often and clean with a damp mop.", "guide:hardwood-care.md"),
     doc("Grout lines in tile should be sealed once a year.", "guide:tile-care.md"),
     doc("Herringbone and chevron patterns take longer to install.", "guide:installation-process.md"),
-    doc("Product: Natural White Oak\nCategory: Hardwood\nMaterial price: $7.50 per sq ft", "catalog:2", "Natural White Oak"),
+    doc(
+        "Product: Natural White Oak\nCategory: Hardwood\nMaterial price: $7.50 per sq ft",
+        "catalog:2",
+        "Natural White Oak",
+    ),
 ]
 
 
@@ -80,7 +84,9 @@ def test_off_topic_questions_get_no_sources(settings):
 
 def test_reranker_orders_and_filters_candidates(settings):
     reranker = FakeReranker()
-    retriever = HybridRetriever(make_store(settings), top_k=4, reranker=reranker, min_relevance=0.0, min_rerank_score=0.5)
+    retriever = HybridRetriever(
+        make_store(settings), top_k=4, reranker=reranker, min_relevance=0.0, min_rerank_score=0.5
+    )
     hits = retriever.search("seal tile grout")
     assert [h.source for h in hits] == ["guide:tile-care.md"]  # the others score below 0.5
     assert hits[0].rerank == 2.0 and reranker.calls[0][0] == "seal tile grout"

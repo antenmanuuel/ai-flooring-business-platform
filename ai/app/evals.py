@@ -15,6 +15,7 @@ For questions the guides cover: hit rate (an expected source is among the passag
 (1/rank of the first expected source). For off-topic questions: how often the cutoff correctly returns nothing.
 The case types are explained in evals/README.md.
 """
+
 import argparse
 import asyncio
 import json
@@ -26,12 +27,13 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from . import business
 from .config import AI_DIR, Settings, get_settings, model_for
 from .knowledge import fetch_catalog, load_guides
+from .models import MODEL_PRICES, cost_of
 from .rag import Assistant, format_sources
 from .retrieval import HybridRetriever, LocalReranker
 from .store import make_embeddings, make_vector_store, rebuild
-from .telemetry import MODEL_PRICES, cost_of
 
 CASES_FILE = AI_DIR / "evals" / "cases.json"
 RESULTS_DIR = AI_DIR / "evals" / "results"
@@ -74,9 +76,17 @@ def score_retrieval(retriever: HybridRetriever, cases: list[Case]) -> dict:
         hits = retriever.search(search_query(case))
         sources = [h.source for h in hits]
         rank = first_match(sources, case.expect) if case.answerable else None
-        rows.append({"id": case.id, "type": case.type, "sources": sources, "rank": rank, "returned": len(hits),
-                     "best_vector": max((h.vector for h in hits if h.vector is not None), default=None),
-                     "best_rerank": max((h.rerank for h in hits if h.rerank is not None), default=None)})
+        rows.append(
+            {
+                "id": case.id,
+                "type": case.type,
+                "sources": sources,
+                "rank": rank,
+                "returned": len(hits),
+                "best_vector": max((h.vector for h in hits if h.vector is not None), default=None),
+                "best_rerank": max((h.rerank for h in hits if h.rerank is not None), default=None),
+            }
+        )
     answerable = [r for r in rows if r["type"] in ANSWERABLE]
     off_topic = [r for r in rows if r["type"] == "off_topic"]
     unanswerable = [r for r in rows if r["type"] == "unanswerable"]
@@ -85,8 +95,15 @@ def score_retrieval(retriever: HybridRetriever, cases: list[Case]) -> dict:
         "hit_rate": _share(answerable, lambda r: r["rank"] is not None),
         "mrr": sum(1 / r["rank"] for r in answerable if r["rank"]) / len(answerable) if answerable else None,
         # How much of what Claude is given comes from an expected source (the rest is noise it must ignore).
-        "precision": (sum(sum(any(s.startswith(e) for e in cases_by_id[r["id"]].expect) for s in r["sources"])
-                          / r["returned"] for r in returned) / len(returned)) if returned else None,
+        "precision": (
+            sum(
+                sum(any(s.startswith(e) for e in cases_by_id[r["id"]].expect) for s in r["sources"]) / r["returned"]
+                for r in returned
+            )
+            / len(returned)
+        )
+        if returned
+        else None,
         "wrongly_rejected": _share(answerable, lambda r: r["returned"] == 0),
         "off_topic_rejected": _share(off_topic, lambda r: r["returned"] == 0),
         "unanswerable_rejected": _share(unanswerable, lambda r: r["returned"] == 0),
@@ -100,15 +117,20 @@ def _share(rows: list, test) -> float | None:
 
 def build_index(settings: Settings):
     """A fresh in-memory index of the guides and the live catalog, with the real embedding model."""
-    store = make_vector_store(settings.model_copy(update={"chroma_collection": f"eval_{uuid.uuid4().hex[:8]}"}),
-                              make_embeddings(settings), persist=False)
+    store = make_vector_store(
+        settings.model_copy(update={"chroma_collection": f"eval_{uuid.uuid4().hex[:8]}"}),
+        make_embeddings(settings),
+        persist=False,
+    )
     catalog = fetch_catalog(settings.catalog_url)
     rebuild(store, load_guides(settings.knowledge_dir) + (catalog or []))
     return store, catalog is not None
 
 
 def retrievers(settings: Settings, store) -> dict[str, HybridRetriever]:
-    reranker = LocalReranker(settings.rerank_model, str(settings.embedding_cache_dir)) if settings.rerank_model else None
+    reranker = (
+        LocalReranker(settings.rerank_model, str(settings.embedding_cache_dir)) if settings.rerank_model else None
+    )
     common = dict(top_k=settings.top_k, candidates=settings.retrieval_candidates)
     setups = {
         "vector": HybridRetriever(store, keyword_search=False, **common),
@@ -117,8 +139,13 @@ def retrievers(settings: Settings, store) -> dict[str, HybridRetriever]:
     if reranker:
         setups["reranked"] = HybridRetriever(store, keyword_search=True, reranker=reranker, **common)
     setups["production"] = HybridRetriever(
-        store, keyword_search=settings.keyword_search, reranker=reranker, min_relevance=settings.min_relevance,
-        min_rerank_score=settings.min_rerank_score, **common)
+        store,
+        keyword_search=settings.keyword_search,
+        reranker=reranker,
+        min_relevance=settings.min_relevance,
+        min_rerank_score=settings.min_rerank_score,
+        **common,
+    )
     return setups
 
 
@@ -126,11 +153,15 @@ def print_retrieval(results: dict[str, dict]) -> None:
     def pct(value):
         return "  -  " if value is None else f"{value:5.0%}"
 
-    print(f"\n{'setup':<12} {'hit rate':>9} {'MRR':>6} {'precision':>10} {'wrongly rejected':>17} "
-          f"{'off-topic rejected':>19} {'unanswerable rejected':>22}")
+    print(
+        f"\n{'setup':<12} {'hit rate':>9} {'MRR':>6} {'precision':>10} {'wrongly rejected':>17} "
+        f"{'off-topic rejected':>19} {'unanswerable rejected':>22}"
+    )
     for name, r in results.items():
-        print(f"{name:<12} {pct(r['hit_rate']):>9} {r['mrr']:6.2f} {pct(r['precision']):>10} "
-              f"{pct(r['wrongly_rejected']):>17} {pct(r['off_topic_rejected']):>19} {pct(r['unanswerable_rejected']):>22}")
+        print(
+            f"{name:<12} {pct(r['hit_rate']):>9} {r['mrr']:6.2f} {pct(r['precision']):>10} "
+            f"{pct(r['wrongly_rejected']):>17} {pct(r['off_topic_rejected']):>19} {pct(r['unanswerable_rejected']):>22}"
+        )
     production = results["production"]["rows"]
     misses = [r for r in production if r["type"] in ANSWERABLE and r["rank"] is None]
     leaks = [r for r in production if r["type"] == "off_topic" and r["returned"]]
@@ -143,51 +174,72 @@ def print_retrieval(results: dict[str, dict]) -> None:
 def print_scores(cases: list[Case], retriever: HybridRetriever) -> None:
     """Best vector and rerank score per question, without cutoffs, to choose MIN_RELEVANCE and MIN_RERANK_SCORE:
     pick values below the answerable questions and above the off-topic ones."""
-    loose = HybridRetriever(retriever.store, top_k=retriever.top_k, candidates=retriever.candidates,
-                            keyword_search=retriever.keyword_search, reranker=retriever.reranker)
+    loose = HybridRetriever(
+        retriever.store,
+        top_k=retriever.top_k,
+        candidates=retriever.candidates,
+        keyword_search=retriever.keyword_search,
+        reranker=retriever.reranker,
+    )
     print(f"\n{'case':<20} {'type':<13} {'best vector':>11} {'best rerank':>12}  top source")
     for case in sorted(cases, key=lambda c: (c.answerable, c.type)):
         hits = loose.search(search_query(case))
         # The cutoff compares the best vector score among all candidates, not just the passages kept.
-        vector = max((score for _, score in retriever.store.similarity_search_with_relevance_scores(
-            search_query(case), k=retriever.candidates)), default=0.0)
+        vector = max(
+            (
+                score
+                for _, score in retriever.store.similarity_search_with_relevance_scores(
+                    search_query(case), k=retriever.candidates
+                )
+            ),
+            default=0.0,
+        )
         rerank = max((h.rerank for h in hits if h.rerank is not None), default=None)
-        print(f"{case.id:<20} {case.type:<13} {vector:11.3f} {'' if rerank is None else f'{rerank:12.2f}':>12}  "
-              f"{hits[0].source if hits else '-'}")
+        print(
+            f"{case.id:<20} {case.type:<13} {vector:11.3f} {'' if rerank is None else f'{rerank:12.2f}':>12}  "
+            f"{hits[0].source if hits else '-'}"
+        )
 
 
 # ---- Answers (paid) ----
 
+
 class Grade(BaseModel):
-    grounded: bool = Field(description="Every factual claim is supported by the sources (or, with no relevant "
-                                       "sources, the answer says it doesn't have the information). No invented "
-                                       "prices, policies, warranties or dates.")
-    correct: bool = Field(description="For an answerable question: covers the expected facts. For an unanswerable "
-                                      "one: says it doesn't know and suggests calling or requesting a quote. For "
-                                      "an off-topic one: politely declines and says what it can help with.")
-    clean: bool = Field(description="Reads as a direct answer to a customer: no citation numbers like [1], no "
-                                    "mention of 'sources', 'guides' or 'documents', no headings or tables. "
-                                    "**Bold** words and '- ' bullet lists are fine: the chat renders them.")
+    grounded: bool = Field(
+        description="Every factual claim is supported by the sources (or, with no relevant "
+        "sources, the answer says it doesn't have the information). No invented "
+        "prices, policies, warranties or dates."
+    )
+    correct: bool = Field(
+        description="For an answerable question: covers the expected facts. For an unanswerable "
+        "one: says it doesn't know and suggests calling or requesting a quote. For "
+        "an off-topic one: politely declines and says what it can help with."
+    )
+    clean: bool = Field(
+        description="Reads as a direct answer to a customer: no citation numbers like [1], no "
+        "mention of 'sources', 'guides' or 'documents', no headings or tables. "
+        "**Bold** words and '- ' bullet lists are fine: the chat renders them."
+    )
     notes: str = Field(description="One short sentence explaining any failure, or 'ok'.")
 
 
-JUDGE_PROMPT = """You grade answers from a flooring company's website assistant. The assistant must answer only \
+JUDGE_PROMPT = f"""You grade answers from a flooring company's website assistant. The assistant must answer only \
 from the sources it was given, stay on the topic of flooring and the company, and write for a customer.
 
 Besides the sources, the assistant's instructions give it these facts, which count as grounded: the company is \
-Anna Flooring in Metro Detroit, owned by Anna; its phone number is (313) 555-0142; customers can request a quote \
-on the site; catalog prices are material prices before installation, and a final price comes from Anna's \
+{business.NAME} in {business.AREA}, owned by Anna; its phone number is {business.PHONE}; customers can request a \
+quote on the site; catalog prices are material prices before installation, and a final price comes from Anna's \
 itemized quote.
 
-Question type: {type}
-Question: {question}
-Expected facts (for answerable questions) or expected behavior: {facts}
+Question type: {{type}}
+Question: {{question}}
+Expected facts (for answerable questions) or expected behavior: {{facts}}
 
 Sources the assistant was given:
-{sources}
+{{sources}}
 
 The assistant's answer:
-{answer}
+{{answer}}
 
 Grade it."""
 
@@ -198,19 +250,28 @@ EST_ANSWER_INPUT, EST_ANSWER_OUTPUT, EST_JUDGE_INPUT, EST_JUDGE_OUTPUT = 2500, 6
 def estimate_cost(model: str, judge_model: str, cases: int) -> float:
     unknown = MODEL_PRICES["claude-opus-5-5"]  # assume the dearest for models without a listed price
     answer, judge = MODEL_PRICES.get(model, unknown), MODEL_PRICES.get(judge_model, unknown)
-    return cases * (EST_ANSWER_INPUT * answer.input + EST_ANSWER_OUTPUT * answer.output
-                    + EST_JUDGE_INPUT * judge.input + EST_JUDGE_OUTPUT * judge.output) / 1e6
+    return (
+        cases
+        * (
+            EST_ANSWER_INPUT * answer.input
+            + EST_ANSWER_OUTPUT * answer.output
+            + EST_JUDGE_INPUT * judge.input
+            + EST_JUDGE_OUTPUT * judge.output
+        )
+        / 1e6
+    )
 
 
 async def grade_answers(settings: Settings, model: str, retriever: HybridRetriever, cases: list[Case]) -> list[dict]:
     from langchain_anthropic import ChatAnthropic
 
-    from .main import make_guardrails, make_llm
+    from .components import make_guardrails, make_llm
 
     # With the production guardrails, so a legitimate question they wrongly block counts as a failure.
     assistant = Assistant(retriever, make_llm(settings, model), settings.prompt_cache, model, make_guardrails(settings))
-    judge = ChatAnthropic(model=settings.eval_judge_model, max_tokens=1024, api_key=settings.anthropic_api_key) \
-        .with_structured_output(Grade, method="json_schema")
+    judge = ChatAnthropic(
+        model=settings.eval_judge_model, max_tokens=1024, api_key=settings.anthropic_api_key
+    ).with_structured_output(Grade, method="json_schema")
     rows = []
     for case in cases:
         hits = await asyncio.to_thread(retriever.search, search_query(case))
@@ -223,13 +284,28 @@ async def grade_answers(settings: Settings, model: str, retriever: HybridRetriev
                 usage = value
             elif kind == "guardrail":
                 guardrail = value
-        grade: Grade = await judge.ainvoke(JUDGE_PROMPT.format(
-            type=case.type, question=case.question, facts="; ".join(case.facts), sources=context, answer=answer))
-        rows.append({"id": case.id, "type": case.type, "question": case.question, "answer": answer,
-                     "sources": [h.source for h in hits], "usage": usage, "guardrail": guardrail,
-                     "cost_usd": cost_of(model, usage), **grade.model_dump()})
+        grade: Grade = await judge.ainvoke(
+            JUDGE_PROMPT.format(
+                type=case.type, question=case.question, facts="; ".join(case.facts), sources=context, answer=answer
+            )
+        )
+        rows.append(
+            {
+                "id": case.id,
+                "type": case.type,
+                "question": case.question,
+                "answer": answer,
+                "sources": [h.source for h in hits],
+                "usage": usage,
+                "guardrail": guardrail,
+                "cost_usd": cost_of(model, usage),
+                **grade.model_dump(),
+            }
+        )
         mark = "pass" if grade.grounded and grade.correct and grade.clean else "FAIL"
-        print(f"  {mark}  {case.id:<20} {grade.notes}" + (f"  [guardrail: {guardrail}]" if guardrail else ""), flush=True)
+        print(
+            f"  {mark}  {case.id:<20} {grade.notes}" + (f"  [guardrail: {guardrail}]" if guardrail else ""), flush=True
+        )
     return rows
 
 
@@ -240,16 +316,25 @@ def print_answers(rows: list[dict]) -> None:
     passed = sum(r["grounded"] and r["correct"] and r["clean"] for r in rows)
     costs = [r["cost_usd"] for r in rows if r["cost_usd"] is not None]
     outputs = [r["usage"]["output_tokens"] for r in rows if r["usage"]]
-    print(f"\nanswers: {passed}/{len(rows)} passed | grounded {share('grounded'):.0%} | correct {share('correct'):.0%}"
-          f" | clean {share('clean'):.0%}")
-    wrongly_blocked = [r["id"] for r in rows if r["guardrail"] and r["type"] in ANSWERABLE + ("unanswerable",)
-                       and not r["guardrail"].endswith("guard_error")]
+    print(
+        f"\nanswers: {passed}/{len(rows)} passed | grounded {share('grounded'):.0%} | correct {share('correct'):.0%}"
+        f" | clean {share('clean'):.0%}"
+    )
+    wrongly_blocked = [
+        r["id"]
+        for r in rows
+        if r["guardrail"] and r["type"] in ANSWERABLE + ("unanswerable",) and not r["guardrail"].endswith("guard_error")
+    ]
     blocked_off_topic = sum(1 for r in rows if r["type"] == "off_topic" and r["guardrail"])
-    print(f"guardrails: {blocked_off_topic}/{sum(r['type'] == 'off_topic' for r in rows)} off-topic questions stopped; "
-          f"on-topic questions wrongly stopped: {', '.join(wrongly_blocked) or 'none'}")
+    print(
+        f"guardrails: {blocked_off_topic}/{sum(r['type'] == 'off_topic' for r in rows)} off-topic questions stopped; "
+        f"on-topic questions wrongly stopped: {', '.join(wrongly_blocked) or 'none'}"
+    )
     if costs:
-        print(f"cost: ${sum(costs):.4f} for {len(costs)} answers (${sum(costs) / len(costs):.5f} each, "
-              f"{sum(outputs) / len(outputs):.0f} output tokens on average)")
+        print(
+            f"cost: ${sum(costs):.4f} for {len(costs)} answers (${sum(costs) / len(costs):.5f} each, "
+            f"{sum(outputs) / len(outputs):.0f} output tokens on average)"
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -273,17 +358,22 @@ def main(argv: list[str] | None = None) -> int:
     if args.scores:
         print_scores(cases, setups["production"])
 
-    report = {"date": datetime.now().isoformat(timespec="seconds"), "model": settings.ai_model,
-              "retrieval": {k: {m: v for m, v in r.items() if m != "rows"} for k, r in results.items()},
-              "retrieval_rows": results["production"]["rows"]}
+    report = {
+        "date": datetime.now().isoformat(timespec="seconds"),
+        "model": settings.ai_model,
+        "retrieval": {k: {m: v for m, v in r.items() if m != "rows"} for k, r in results.items()},
+        "retrieval_rows": results["production"]["rows"],
+    }
     if args.answers:
         if not settings.anthropic_api_key:
             print("\n--answers needs ANTHROPIC_API_KEY in ai/.env.")
             return 1
         model = args.model or model_for(settings, "public")
         estimate = estimate_cost(model, settings.eval_judge_model, len(cases))
-        print(f"\nGrading answers calls {model} once per question and {settings.eval_judge_model} once "
-              f"to grade each answer: about ${estimate:.2f} for {len(cases)} questions.")
+        print(
+            f"\nGrading answers calls {model} once per question and {settings.eval_judge_model} once "
+            f"to grade each answer: about ${estimate:.2f} for {len(cases)} questions."
+        )
         if not args.yes and input("Run it? [y/N] ").strip().lower() != "y":
             return 0
         rows = asyncio.run(grade_answers(settings, model, setups["production"], cases))

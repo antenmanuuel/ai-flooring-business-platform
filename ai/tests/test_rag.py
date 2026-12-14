@@ -10,19 +10,27 @@ from app.rag import NO_SOURCES, Assistant, format_sources
 
 def test_sources_are_numbered_for_the_prompt_and_listed_for_the_ui():
     docs = [
-        Document("Sweep often.", metadata={"source": "guide:hardwood-care.md", "title": "Hardwood care", "section": "Everyday cleaning"}),
+        Document(
+            "Sweep often.",
+            metadata={"source": "guide:hardwood-care.md", "title": "Hardwood care", "section": "Everyday cleaning"},
+        ),
         Document("Product: Gray Plank", metadata={"source": "catalog:3", "title": "Gray Plank", "section": "Catalog"}),
     ]
     context, sources = format_sources(docs)
     assert context.startswith("[1] Hardwood care - Everyday cleaning\nSweep often.")
     assert "[2] Gray Plank - Catalog\nProduct: Gray Plank" in context
-    assert [(s.number, s.title, s.kind) for s in sources] == [(1, "Hardwood care", "guide"), (2, "Gray Plank", "catalog")]
+    assert [(s.number, s.title, s.kind) for s in sources] == [
+        (1, "Hardwood care", "guide"),
+        (2, "Gray Plank", "catalog"),
+    ]
     assert format_sources([]) == (NO_SOURCES, [])
 
 
 def test_messages_hold_cached_rules_then_sources_history_and_question(retriever, fake_llm):
     history = [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello!"}]
-    messages = Assistant(retriever, fake_llm).build_messages("How do I clean oak?", history, "[1] Hardwood care\nSweep often.")
+    messages = Assistant(retriever, fake_llm).build_messages(
+        "How do I clean oak?", history, "[1] Hardwood care\nSweep often."
+    )
     assert [m.type for m in messages] == ["system", "human", "ai", "human"]
     rules, sources = messages[0].content
     assert "only the numbered sources" in rules["text"] and rules["cache_control"] == {"type": "ephemeral"}
@@ -56,8 +64,12 @@ class UsageReportingModel(BaseChatModel):
         raise NotImplementedError
 
     def _stream(self, messages, stop=None, run_manager=None, **kwargs):
-        start = {"input_tokens": 900, "output_tokens": 0, "total_tokens": 900,
-                 "input_token_details": {"cache_read": 600, "cache_creation": 0}}
+        start = {
+            "input_tokens": 900,
+            "output_tokens": 0,
+            "total_tokens": 900,
+            "input_token_details": {"cache_read": 600, "cache_creation": 0},
+        }
         end = {"input_tokens": 0, "output_tokens": 40, "total_tokens": 40}
         yield ChatGenerationChunk(message=AIMessageChunk(content="Use a damp ", usage_metadata=start))
         yield ChatGenerationChunk(message=AIMessageChunk(content="mop.", usage_metadata=end))
@@ -75,6 +87,9 @@ def test_stream_adds_up_token_usage(retriever):
 
 
 def test_follow_up_questions_also_search_the_previous_question(retriever, fake_llm):
-    history = [{"role": "user", "content": "Which floors suit basements?"}, {"role": "assistant", "content": "Vinyl or tile."}]
+    history = [
+        {"role": "user", "content": "Which floors suit basements?"},
+        {"role": "assistant", "content": "Vinyl or tile."},
+    ]
     query = Assistant(retriever, fake_llm).search_query("What about kitchens?", history)
     assert query == "Which floors suit basements?\nWhat about kitchens?"

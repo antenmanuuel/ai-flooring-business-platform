@@ -1,6 +1,7 @@
 """Rebuilds the ChromaDB index from the guides and the live catalog.
-    uv run python -m app.ingest          (from ai/; the Spring Boot server should be running for the catalog)
+uv run python -m app.ingest          (from ai/; the Spring Boot server should be running for the catalog)
 """
+
 import logging
 
 from .config import get_settings

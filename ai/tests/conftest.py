@@ -1,5 +1,6 @@
 """Shared test setup: a real ChromaDB collection (in memory) with fake embeddings and a fake Claude,
 so tests need no API key, no network and no model download."""
+
 import uuid
 
 import pytest
@@ -15,8 +16,22 @@ from app.retrieval import HybridRetriever
 from app.store import make_vector_store, rebuild
 
 CATALOG = [
-    {"productId": 2, "name": "Natural White Oak", "category": "Hardwood", "unitPrice": 7.5, "pricingUnit": "sq ft", "coveragePerBox": None},
-    {"productId": 3, "name": "Gray Plank", "category": "Vinyl plank", "unitPrice": 40, "pricingUnit": "box", "coveragePerBox": 20},
+    {
+        "productId": 2,
+        "name": "Natural White Oak",
+        "category": "Hardwood",
+        "unitPrice": 7.5,
+        "pricingUnit": "sq ft",
+        "coveragePerBox": None,
+    },
+    {
+        "productId": 3,
+        "name": "Gray Plank",
+        "category": "Vinyl plank",
+        "unitPrice": 40,
+        "pricingUnit": "box",
+        "coveragePerBox": 20,
+    },
 ]
 
 

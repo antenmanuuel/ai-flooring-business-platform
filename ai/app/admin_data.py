@@ -5,11 +5,12 @@ whether the caller is an admin (401/403 otherwise). The data is fetched fresh fo
 summarized as text: it's small, changes constantly, and must be exact, so it's put in the prompt
 rather than embedded in ChromaDB.
 """
+
 import asyncio
 
 import httpx
 
-MAX_REQUESTS = 40   # newest first
+MAX_REQUESTS = 40  # newest first
 MAX_CLIENTS = 150
 
 
@@ -27,8 +28,9 @@ class AdminDataSource:
     async def snapshot(self, token: str) -> str:
         """The overview, requests, clients and products as text. Raises AdminAccessError if Spring
         Boot says the cookie isn't a logged-in admin."""
-        async with httpx.AsyncClient(base_url=self.base_url, cookies={"token": token}, timeout=10,
-                                     transport=self.transport) as client:
+        async with httpx.AsyncClient(
+            base_url=self.base_url, cookies={"token": token}, timeout=10, transport=self.transport
+        ) as client:
             # Only the newest requests: the list grows every week, and older ones don't fit in a prompt anyway.
             overview, requests, clients, products = await asyncio.gather(
                 self._get(client, "/overview"),
@@ -36,12 +38,14 @@ class AdminDataSource:
                 self._get(client, "/clients"),
                 self._get(client, "/products"),
             )
-        return "\n\n".join([
-            format_overview(overview),
-            format_requests(requests["requests"]),
-            format_clients(clients["clients"]),
-            format_products(products),
-        ])
+        return "\n\n".join(
+            [
+                format_overview(overview),
+                format_requests(requests["requests"]),
+                format_clients(clients["clients"]),
+                format_products(products),
+            ]
+        )
 
     @staticmethod
     async def _get(client: httpx.AsyncClient, path: str, params: dict | None = None):
@@ -83,14 +87,14 @@ def format_requests(requests: list[dict]) -> str:
     for r in requests[:MAX_REQUESTS]:
         c = r.get("client") or {}
         lines.append(
-            f"- R-{r['id']} | status {r['status']} | sent {_day(r.get('createdAt'))} | client {_name(c)} (C{c.get('id')}, "
-            f"{c.get('email')}, {c.get('phone')}) | address {r.get('serviceAddress')} | preferred date "
-            f"{r.get('preferredDate') or 'flexible'} | budget {_money(r.get('budget'))} | total {r.get('totalArea')} sq ft | "
-            f"photos {len(r.get('photos', []))}"
+            f"- R-{r['id']} | status {r['status']} | sent {_day(r.get('createdAt'))} | "
+            f"client {_name(c)} (C{c.get('id')}, {c.get('email')}, {c.get('phone')}) | "
+            f"address {r.get('serviceAddress')} | preferred date {r.get('preferredDate') or 'flexible'} | "
+            f"budget {_money(r.get('budget'))} | total {r.get('totalArea')} sq ft | photos {len(r.get('photos', []))}"
         )
         lines += [f"    {format_room(room)}" for room in r.get("rooms", [])]
         if r.get("notes"):
-            lines.append(f"    notes from client: \"{r['notes']}\"")
+            lines.append(f'    notes from client: "{r["notes"]}"')
     return "\n".join(lines)
 
 
@@ -98,7 +102,8 @@ def format_room(room: dict) -> str:
     size = f"{room['length']} x {room['width']} ft, " if room.get("length") and room.get("width") else ""
     return (
         f"room {room['name']}: {room['productName']} ({_money(room['unitPrice'])}/{room['pricingUnit']}), "
-        f"{size}{room['area']} sq ft, pattern {room['pattern']}, current floor {room.get('currentFlooring') or 'not given'}"
+        f"{size}{room['area']} sq ft, pattern {room['pattern']}, "
+        f"current floor {room.get('currentFlooring') or 'not given'}"
         f"{', remove existing' if room.get('removeExisting') else ''}"
     )
 
@@ -109,8 +114,10 @@ def format_clients(clients: list[dict]) -> str:
     lines = [f"CLIENTS ({min(len(clients), MAX_CLIENTS)} of {len(clients)})"]
     for c in clients[:MAX_CLIENTS]:
         place = ", ".join(p for p in (c.get("city"), c.get("state")) if p)
-        lines.append(f"- C{c['id']} {_name(c)} | {c['status']} | {c.get('email')} | {c.get('phone')} | {place} | "
-                     f"registered {_day(c.get('createdAt'))}")
+        lines.append(
+            f"- C{c['id']} {_name(c)} | {c['status']} | {c.get('email')} | {c.get('phone')} | {place} | "
+            f"registered {_day(c.get('createdAt'))}"
+        )
     return "\n".join(lines)
 
 
@@ -120,6 +127,8 @@ def format_products(products: list[dict]) -> str:
     lines = ["PRODUCTS"]
     for p in products:
         extra = f", {float(p['coveragePerBox']):g} sq ft/box" if p.get("coveragePerBox") else ""
-        lines.append(f"- {p['name']} | {p['category']} | {p['manufacturer']} {p['style']}, {p['color']} | "
-                     f"{_money(p['unitPrice'])}/{p['pricingUnit']}{extra}")
+        lines.append(
+            f"- {p['name']} | {p['category']} | {p['manufacturer']} {p['style']}, {p['color']} | "
+            f"{_money(p['unitPrice'])}/{p['pricingUnit']}{extra}"
+        )
     return "\n".join(lines)

@@ -7,12 +7,14 @@ admin's or client's data are never stored. Rows older than LOG_RETENTION_DAYS ar
 
 `uv run python -m app.report` summarizes it.
 """
+
 import json
 import sqlite3
 import threading
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+from .models import cache_tokens, cost_of
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS question (
@@ -31,7 +33,7 @@ CREATE TABLE IF NOT EXISTS question (
     cache_write_tokens INTEGER,
     cost_usd REAL,
     error TEXT,
-    guardrail TEXT,                    -- the check that blocked something, e.g. answer:personal_info (app/guardrails.py)
+    guardrail TEXT,                    -- the check that blocked something, e.g. answer:personal_info
     guard_cost_usd REAL                -- what the guard checks cost
 );
 CREATE INDEX IF NOT EXISTS question_created_at ON question (created_at);
@@ -43,48 +45,6 @@ CREATE TABLE IF NOT EXISTS feedback (
 """
 
 MAX_QUESTION_CHARS = 500
-
-
-@dataclass(frozen=True)
-class Prices:
-    """US dollars per million tokens: input, output, cache reads, 5-minute cache writes (1.25x input)."""
-
-    input: float
-    output: float
-    cache_read: float
-    cache_write: float
-
-    def cost(self, usage: dict | None) -> float | None:
-        """The cost of one answer from LangChain usage metadata, whose input_tokens includes cached tokens."""
-        if not usage:
-            return None
-        read, write = cache_tokens(usage)
-        plain_input = max((usage.get("input_tokens") or 0) - read - write, 0)
-        total = (plain_input * self.input + (usage.get("output_tokens") or 0) * self.output
-                 + read * self.cache_read + write * self.cache_write)
-        return round(total / 1_000_000, 6)
-
-
-# Published prices (November 2026). Claude Haiku 5.5's are for prompts up to 100K tokens; its cache prices follow
-# the usual 0.1x read / 1.25x write rule. Models not listed get no cost estimate.
-MODEL_PRICES = {
-    "claude-opus-5-5": Prices(4.0, 20.0, 0.20, 5.0),
-    "claude-sonnet-5-5": Prices(2.0, 10.0, 0.10, 2.5),
-    "claude-haiku-5-5": Prices(0.10, 0.50, 0.01, 0.125),
-}
-
-
-def cost_of(model: str | None, usage: dict | None) -> float | None:
-    prices = MODEL_PRICES.get(model or "")
-    return prices.cost(usage) if prices else None
-
-
-def cache_tokens(usage: dict) -> tuple[int, int]:
-    """(cache reads, cache writes) from LangChain usage metadata."""
-    details = usage.get("input_token_details") or {}
-    write = (details.get("cache_creation") or 0) + (details.get("ephemeral_5m_input_tokens") or 0) \
-        + (details.get("ephemeral_1h_input_tokens") or 0)
-    return details.get("cache_read") or 0, write
 
 
 def now() -> str:
@@ -120,25 +80,57 @@ class QuestionLog:
     def enabled(self) -> bool:
         return self.db is not None
 
-    def record(self, *, id: str, assistant: str, model: str | None, question: str, hits: list,
-               first_token_ms: int | None, total_ms: int | None, usage: dict | None, error: str | None,
-               guardrail: str | None = None, guard_usage: list[tuple[str, dict]] = ()) -> None:
+    def record(
+        self,
+        *,
+        id: str,
+        assistant: str,
+        model: str | None,
+        question: str,
+        hits: list,
+        first_token_ms: int | None,
+        total_ms: int | None,
+        usage: dict | None,
+        error: str | None,
+        guardrail: str | None = None,
+        guard_usage: list[tuple[str, dict]] = (),
+    ) -> None:
         if not self.enabled:
             return
         read, write = cache_tokens(usage) if usage else (None, None)
-        retrieved = [{"source": h.source, "section": h.document.metadata.get("section", ""),
-                      "vector": _round(h.vector), "keyword": _round(h.keyword), "rerank": _round(h.rerank)}
-                     for h in hits]
-        row = (id, now(), assistant, model, question[:MAX_QUESTION_CHARS] if self.keep_question_text else None,
-               json.dumps(retrieved), int(bool(hits)), first_token_ms, total_ms,
-               usage.get("input_tokens") if usage else None, usage.get("output_tokens") if usage else None,
-               read, write, cost_of(model, usage), error, guardrail,
-               round(sum(cost_of(m, u) or 0 for m, u in guard_usage), 6) if guard_usage else None)
+        retrieved = [
+            {
+                "source": h.source,
+                "section": h.document.metadata.get("section", ""),
+                "vector": _round(h.vector),
+                "keyword": _round(h.keyword),
+                "rerank": _round(h.rerank),
+            }
+            for h in hits
+        ]
+        row = {
+            "id": id,
+            "created_at": now(),
+            "assistant": assistant,
+            "model": model,
+            "question": question[:MAX_QUESTION_CHARS] if self.keep_question_text else None,
+            "retrieved": json.dumps(retrieved),
+            "had_sources": int(bool(hits)),
+            "first_token_ms": first_token_ms,
+            "total_ms": total_ms,
+            "input_tokens": usage.get("input_tokens") if usage else None,
+            "output_tokens": usage.get("output_tokens") if usage else None,
+            "cache_read_tokens": read,
+            "cache_write_tokens": write,
+            "cost_usd": cost_of(model, usage),
+            "error": error,
+            "guardrail": guardrail,
+            "guard_cost_usd": round(sum(cost_of(m, u) or 0 for m, u in guard_usage), 6) if guard_usage else None,
+        }
+        columns = ", ".join(row)
+        placeholders = ", ".join(f":{name}" for name in row)
         with self.lock:
-            self.db.execute(
-                "INSERT INTO question (id, created_at, assistant, model, question, retrieved, had_sources, first_token_ms, "
-                "total_ms, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, error, "
-                "guardrail, guard_cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
+            self.db.execute(f"INSERT INTO question ({columns}) VALUES ({placeholders})", row)
             self.db.commit()
 
     def feedback(self, question_id: str, rating: str) -> bool:
@@ -151,7 +143,8 @@ class QuestionLog:
             self.db.execute(
                 "INSERT INTO feedback VALUES (?, ?, ?) ON CONFLICT (question_id) "
                 "DO UPDATE SET rating = excluded.rating, created_at = excluded.created_at",
-                (question_id, rating, now()))
+                (question_id, rating, now()),
+            )
             self.db.commit()
         return True
 

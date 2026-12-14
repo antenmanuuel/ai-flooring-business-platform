@@ -3,42 +3,104 @@ import asyncio
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from test_api import parse_sse
 
 from app.admin_data import AdminAccessError, AdminDataSource
 from app.main import create_app
 from app.rag import AdminAssistant, Assistant
-from test_api import parse_sse
 
 ADMIN_TOKEN = "admin-token"
 
 # What the Spring Boot admin API returns (same JSON field names).
 SPRING = {
     "/api/admin/overview": {
-        "greeting": "Good evening", "firstName": "Anna",
+        "greeting": "Good evening",
+        "firstName": "Anna",
         "stats": {"newRequests": 1, "openQuotes": 0, "activeOrders": 0, "unpaidBills": 0},
         "pendingSignups": [{"id": 7, "firstName": "Jane", "lastName": "Smith"}],
         "newRequests": [{"id": 1002, "firstName": "John", "lastName": "Doe"}],
     },
-    "/api/admin/requests": {"requests": [{
-        "id": 1002, "status": "pending", "createdAt": "2026-11-21T20:38:26Z",
-        "serviceAddress": "4521 Woodward Ave, Detroit, MI 48201", "preferredDate": "2027-01-15", "budget": 4500.00,
-        "notes": "Please match the hallway trim.", "totalArea": 312.00, "photos": ["/api/uploads/requests/a.jpg"],
-        "client": {"id": 5, "firstName": "John", "lastName": "Doe", "email": "john@demo.com", "phone": "(313) 555-0187"},
-        "rooms": [
-            {"id": 3, "name": "Living room", "productName": "Natural White Oak", "unitPrice": 7.50, "pricingUnit": "sq ft",
-             "length": 18.00, "width": 14.00, "area": 252.00, "currentFlooring": "Carpet", "removeExisting": True, "pattern": "Straight"},
-            {"id": 4, "name": "Hallway", "productName": "Natural White Oak", "unitPrice": 7.50, "pricingUnit": "sq ft",
-             "length": None, "width": None, "area": 60.00, "currentFlooring": "Tile", "removeExisting": False, "pattern": "Straight"},
-        ],
-    }]},
-    "/api/admin/clients": {"clients": [
-        {"id": 5, "firstName": "John", "lastName": "Doe", "email": "john@demo.com", "phone": "(313) 555-0187",
-         "address": "4521 Woodward Ave", "city": "Detroit", "state": "MI", "status": "active", "createdAt": "2026-11-21T20:38:26Z"},
-    ]},
+    "/api/admin/requests": {
+        "requests": [
+            {
+                "id": 1002,
+                "status": "pending",
+                "createdAt": "2026-11-21T20:38:26Z",
+                "serviceAddress": "4521 Woodward Ave, Detroit, MI 48201",
+                "preferredDate": "2027-01-15",
+                "budget": 4500.00,
+                "notes": "Please match the hallway trim.",
+                "totalArea": 312.00,
+                "photos": ["/api/uploads/requests/a.jpg"],
+                "client": {
+                    "id": 5,
+                    "firstName": "John",
+                    "lastName": "Doe",
+                    "email": "john@demo.com",
+                    "phone": "(313) 555-0187",
+                },
+                "rooms": [
+                    {
+                        "id": 3,
+                        "name": "Living room",
+                        "productName": "Natural White Oak",
+                        "unitPrice": 7.50,
+                        "pricingUnit": "sq ft",
+                        "length": 18.00,
+                        "width": 14.00,
+                        "area": 252.00,
+                        "currentFlooring": "Carpet",
+                        "removeExisting": True,
+                        "pattern": "Straight",
+                    },
+                    {
+                        "id": 4,
+                        "name": "Hallway",
+                        "productName": "Natural White Oak",
+                        "unitPrice": 7.50,
+                        "pricingUnit": "sq ft",
+                        "length": None,
+                        "width": None,
+                        "area": 60.00,
+                        "currentFlooring": "Tile",
+                        "removeExisting": False,
+                        "pattern": "Straight",
+                    },
+                ],
+            }
+        ]
+    },
+    "/api/admin/clients": {
+        "clients": [
+            {
+                "id": 5,
+                "firstName": "John",
+                "lastName": "Doe",
+                "email": "john@demo.com",
+                "phone": "(313) 555-0187",
+                "address": "4521 Woodward Ave",
+                "city": "Detroit",
+                "state": "MI",
+                "status": "active",
+                "createdAt": "2026-11-21T20:38:26Z",
+            },
+        ]
+    },
     "/api/admin/products": [
-        {"productId": 2, "name": "Natural White Oak", "description": None, "category": "Hardwood", "manufacturer": "Bruce",
-         "style": "Solid plank", "color": "Natural", "unitPrice": 7.50, "pricingUnit": "sq ft", "dimensions": None,
-         "coveragePerBox": None, "imageUrl": None},
+        {
+            "productId": 2,
+            "name": "Natural White Oak",
+            "description": None,
+            "category": "Hardwood",
+            "manufacturer": "Bruce",
+            "style": "Solid plank",
+            "color": "Natural",
+            "unitPrice": 7.50,
+            "pricingUnit": "sq ft",
+            "dimensions": None,
+            "coveragePerBox": None,
+            "imageUrl": None,
+        },
     ],
 }
 
@@ -78,7 +140,10 @@ def test_snapshot_summarizes_the_live_data(source):
     assert "Sign-ups waiting for approval: Jane Smith (C7)" in text
     assert "R-1002 | status pending | sent 2026-11-21 | client John Doe (C5, john@demo.com, (313) 555-0187)" in text
     assert "budget $4,500.00 | total 312.0 sq ft | photos 1" in text
-    assert "room Living room: Natural White Oak ($7.50/sq ft), 18.0 x 14.0 ft, 252.0 sq ft, pattern Straight, current floor Carpet, remove existing" in text
+    assert (
+        "room Living room: Natural White Oak ($7.50/sq ft), 18.0 x 14.0 ft, 252.0 sq ft, pattern Straight, "
+        "current floor Carpet, remove existing" in text
+    )
     assert "room Hallway: Natural White Oak ($7.50/sq ft), 60.0 sq ft" in text
     assert 'notes from client: "Please match the hallway trim."' in text
     assert "C5 John Doe | active | john@demo.com" in text

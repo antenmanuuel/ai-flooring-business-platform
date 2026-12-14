@@ -3,23 +3,40 @@ import asyncio
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from test_api import parse_sse
 
 from app.client_data import ClientAccessError, ClientDataSource
 from app.main import create_app
 from app.rag import Assistant, ClientAssistant
-from test_api import parse_sse
 
 JOHN = "john-token"
 EMPTY = "new-client-token"
 
 REQUEST = {
-    "id": 1002, "status": "pending", "createdAt": "2026-11-21T20:38:26Z",
-    "serviceAddress": "4521 Woodward Ave, Detroit, MI 48201", "preferredDate": "2027-01-15", "budget": 4500.00,
-    "notes": "Please match the hallway trim.", "client": None, "totalArea": 312.00,
+    "id": 1002,
+    "status": "pending",
+    "createdAt": "2026-11-21T20:38:26Z",
+    "serviceAddress": "4521 Woodward Ave, Detroit, MI 48201",
+    "preferredDate": "2027-01-15",
+    "budget": 4500.00,
+    "notes": "Please match the hallway trim.",
+    "client": None,
+    "totalArea": 312.00,
     "photos": ["/api/uploads/requests/a.jpg"],
     "rooms": [
-        {"id": 3, "name": "Living room", "productName": "Natural White Oak", "unitPrice": 7.50, "pricingUnit": "sq ft",
-         "length": 18.00, "width": 14.00, "area": 252.00, "currentFlooring": "Carpet", "removeExisting": True, "pattern": "Straight"},
+        {
+            "id": 3,
+            "name": "Living room",
+            "productName": "Natural White Oak",
+            "unitPrice": 7.50,
+            "pricingUnit": "sq ft",
+            "length": 18.00,
+            "width": 14.00,
+            "area": 252.00,
+            "currentFlooring": "Carpet",
+            "removeExisting": True,
+            "pattern": "Straight",
+        },
     ],
 }
 
@@ -78,9 +95,13 @@ def test_snapshot_refuses_the_admin(source):
 
 
 def test_client_prompt_holds_the_projects_and_rules(retriever, fake_llm):
-    system = ClientAssistant(retriever, fake_llm).build_messages("Hi", [], "[1] FAQ", data="YOUR QUOTE REQUESTS\n- R-1002")[0]
+    system = ClientAssistant(retriever, fake_llm).build_messages(
+        "Hi", [], "[1] FAQ", data="YOUR QUOTE REQUESTS\n- R-1002"
+    )[0]
     fixed, guides = system.content
-    assert "YOUR PROJECTS (live)\nYOUR QUOTE REQUESTS\n- R-1002" in fixed["text"] and guides["text"] == "GUIDES\n[1] FAQ"
+    assert (
+        "YOUR PROJECTS (live)\nYOUR QUOTE REQUESTS\n- R-1002" in fixed["text"] and guides["text"] == "GUIDES\n[1] FAQ"
+    )
     assert "Never invent requests" in fixed["text"] and "can't change anything" in fixed["text"]
 
 

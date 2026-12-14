@@ -20,8 +20,17 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "ruff>=0.15",
 ]
 
 [tool.pytest.ini_options]
 pythonpath = [".", "tests"]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, bugbear, simplify, pyupgrade and import order
+select = ["E", "F", "W", "B", "SIM", "UP", "I"]

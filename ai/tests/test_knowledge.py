@@ -1,8 +1,9 @@
+from conftest import CATALOG
+
 from app.config import AI_DIR
 from app.knowledge import fetch_catalog, guides_signature, load_catalog, load_guides, product_to_document
-from app.main import refresh_catalog, refresh_guides
+from app.refresh import refresh_catalog, refresh_guides
 from app.store import replace_catalog, replace_guides
-from conftest import CATALOG
 
 
 def test_guides_are_chunked_with_title_and_section():
@@ -43,7 +44,8 @@ def test_catalog_changes_replace_only_the_catalog_in_the_index(store):
 
     assert replace_catalog(store, [product_to_document(p) for p in repriced]) is True
     data = store.get(include=["documents", "metadatas"])
-    catalog = [d for d, m in zip(data["documents"], data["metadatas"]) if m["source"].startswith("catalog:")]
+    pairs = zip(data["documents"], data["metadatas"], strict=True)
+    catalog = [d for d, m in pairs if m["source"].startswith("catalog:")]
     assert catalog == [product_to_document(repriced[0]).page_content] and "$8.25" in catalog[0]
     assert len([m for m in data["metadatas"] if m["source"].startswith("guide:")]) == len(guides_before)
 
@@ -52,7 +54,7 @@ def test_catalog_changes_replace_only_the_catalog_in_the_index(store):
 
 
 def test_refresh_keeps_the_catalog_when_the_server_is_down(store, monkeypatch):
-    monkeypatch.setattr("app.main.fetch_catalog", lambda url: None)
+    monkeypatch.setattr("app.refresh.fetch_catalog", lambda url: None)
     before = store.get(include=[])["ids"]
     refresh_catalog(store, "http://127.0.0.1:9/api/products")
     assert store.get(include=[])["ids"] == before
@@ -67,7 +69,7 @@ def test_edited_guides_replace_only_the_guides_in_the_index(store, tmp_path):
     signature = guides_signature(tmp_path)
     refresh_guides(store, tmp_path)
     data = store.get(include=["documents", "metadatas"])
-    guides = [d for d, m in zip(data["documents"], data["metadatas"]) if m["source"].startswith("guide:")]
+    guides = [d for d, m in zip(data["documents"], data["metadatas"], strict=True) if m["source"].startswith("guide:")]
     assert len(guides) == 1 and guides[0].endswith("## Cleaning\nUse a damp mop.")
     assert sum(m["source"].startswith("catalog:") for m in data["metadatas"]) == len(CATALOG)  # the catalog stays
 

@@ -2,23 +2,40 @@ import json
 
 from langchain_core.documents import Document
 
+from app.models import MODEL_PRICES, Prices, cost_of
 from app.retrieval import Hit
-from app.telemetry import MODEL_PRICES, Prices, QuestionLog, cost_of
+from app.telemetry import QuestionLog
 
 
 def record(log: QuestionLog, id: str, **overrides):
-    hit = Hit(Document("Sweep often.", metadata={"source": "guide:hardwood-care.md", "section": "Everyday cleaning"}),
-              vector=0.8123, keyword=3.21, rerank=5.5)
-    values = dict(id=id, assistant="public", model="claude-opus-5-5", question="How do I clean hardwood?",
-                  hits=[hit], first_token_ms=900, total_ms=2400,
-                  usage={"input_tokens": 1000, "output_tokens": 100}, error=None)
+    hit = Hit(
+        Document("Sweep often.", metadata={"source": "guide:hardwood-care.md", "section": "Everyday cleaning"}),
+        vector=0.8123,
+        keyword=3.21,
+        rerank=5.5,
+    )
+    values = dict(
+        id=id,
+        assistant="public",
+        model="claude-opus-5-5",
+        question="How do I clean hardwood?",
+        hits=[hit],
+        first_token_ms=900,
+        total_ms=2400,
+        usage={"input_tokens": 1000, "output_tokens": 100},
+        error=None,
+    )
     log.record(**(values | overrides))
 
 
 def test_cost_counts_cache_reads_and_writes_at_their_own_prices():
     prices = Prices(input=4, output=20, cache_read=0.2, cache_write=5)
     # 1,000 input tokens, of which 600 were read from the cache and 200 written to it; 100 output tokens.
-    usage = {"input_tokens": 1000, "output_tokens": 100, "input_token_details": {"cache_read": 600, "cache_creation": 200}}
+    usage = {
+        "input_tokens": 1000,
+        "output_tokens": 100,
+        "input_token_details": {"cache_read": 600, "cache_creation": 200},
+    }
     assert prices.cost(usage) == round((200 * 4 + 600 * 0.2 + 200 * 5 + 100 * 20) / 1e6, 6)
     assert prices.cost(None) is None
 
@@ -34,8 +51,15 @@ def test_records_questions_with_their_sources_and_cost(tmp_path):
     record(log, "a1")
     [row] = log.rows("SELECT * FROM question")
     assert row["question"] == "How do I clean hardwood?" and row["had_sources"] == 1
-    assert json.loads(row["retrieved"]) == [{"source": "guide:hardwood-care.md", "section": "Everyday cleaning",
-                                             "vector": 0.812, "keyword": 3.21, "rerank": 5.5}]
+    assert json.loads(row["retrieved"]) == [
+        {
+            "source": "guide:hardwood-care.md",
+            "section": "Everyday cleaning",
+            "vector": 0.812,
+            "keyword": 3.21,
+            "rerank": 5.5,
+        }
+    ]
     assert row["cost_usd"] == round((1000 * 4 + 100 * 20) / 1e6, 6)
 
 

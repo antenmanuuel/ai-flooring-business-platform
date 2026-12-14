@@ -2,6 +2,7 @@
 - the Markdown guides in ai/knowledge, split into chunks by heading
 - the live product catalog, one Document per product, from the Spring Boot API
 """
+
 import logging
 import re
 from pathlib import Path
@@ -25,7 +26,9 @@ def load_guides(knowledge_dir: Path) -> list[Document]:
         # HTML comments (like the "starter content" note) are for editors, not the assistant.
         text = re.sub(r"<!--.*?-->", "", path.read_text(encoding="utf-8"), flags=re.S)
         sections = _header_splitter.split_text(text)
-        title = next((s.metadata["title"] for s in sections if "title" in s.metadata), path.stem.replace("-", " ").title())
+        title = next(
+            (s.metadata["title"] for s in sections if "title" in s.metadata), path.stem.replace("-", " ").title()
+        )
         for doc in _size_splitter.split_documents(sections):
             doc.metadata = {
                 "source": f"guide:{path.name}",

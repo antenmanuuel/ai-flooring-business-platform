@@ -4,6 +4,7 @@ Like the admin assistant, it forwards the client's login cookie and never has ac
 Spring Boot decides who the caller is and only ever returns that client's requests (401/403 otherwise).
 The data is fetched fresh for each question and put in the prompt as text.
 """
+
 import asyncio
 
 import httpx
@@ -37,8 +38,9 @@ class ClientDataSource:
     async def snapshot(self, token: str) -> str:
         """The client's quote requests, with rooms, as text. Raises ClientAccessError if Spring Boot says
         the cookie isn't a logged-in client."""
-        async with httpx.AsyncClient(base_url=self.base_url, cookies={"token": token}, timeout=10,
-                                     transport=self.transport) as client:
+        async with httpx.AsyncClient(
+            base_url=self.base_url, cookies={"token": token}, timeout=10, transport=self.transport
+        ) as client:
             summaries = (await self._get(client, "/requests"))["requests"]
             details = await asyncio.gather(
                 *(self._get(client, f"/requests/{r['id']}") for r in summaries[:MAX_REQUESTS])
@@ -68,5 +70,5 @@ def format_client_requests(requests: list[dict], total: int | None = None) -> st
         )
         lines += [f"    {format_room(room)}" for room in r.get("rooms", [])]
         if r.get("notes"):
-            lines.append(f"    notes: \"{r['notes']}\"")
+            lines.append(f'    notes: "{r["notes"]}"')
     return "\n".join(lines)

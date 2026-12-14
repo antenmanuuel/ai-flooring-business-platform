@@ -8,6 +8,7 @@
 5. If nothing is relevant enough, nothing is returned, and the assistant says it doesn't know instead of
    answering from loosely related text.
 """
+
 import math
 import re
 from collections import Counter
@@ -18,8 +19,54 @@ from langchain_core.vectorstores import VectorStore
 
 _WORD = re.compile(r"[a-z0-9]+")
 _STOPWORDS = frozenset(
-    "a an and are as at be but by can do does for from how i if in into is it its my of on or so that the "
-    "their there these this to was we what when where which who why will with you your".split()
+    [
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "but",
+        "by",
+        "can",
+        "do",
+        "does",
+        "for",
+        "from",
+        "how",
+        "i",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "my",
+        "of",
+        "on",
+        "or",
+        "so",
+        "that",
+        "the",
+        "their",
+        "there",
+        "these",
+        "this",
+        "to",
+        "was",
+        "we",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "why",
+        "will",
+        "with",
+        "you",
+        "your",
+    ]
 )
 # Reciprocal rank fusion constant: 60 is the value from the original paper and the usual default.
 RRF_K = 60
@@ -53,12 +100,16 @@ class BM25:
     def search(self, query: str, k: int) -> list[tuple[Document, float]]:
         words = set(tokenize(query))
         scored = []
-        for doc, terms, length in zip(self.documents, self.terms, self.lengths):
+        for doc, terms, length in zip(self.documents, self.terms, self.lengths, strict=True):
             score = 0.0
             for word in words & terms.keys():
                 tf = terms[word]
-                score += self.idf[word] * tf * (self.k1 + 1) / (
-                    tf + self.k1 * (1 - self.b + self.b * length / (self.average_length or 1)))
+                score += (
+                    self.idf[word]
+                    * tf
+                    * (self.k1 + 1)
+                    / (tf + self.k1 * (1 - self.b + self.b * length / (self.average_length or 1)))
+                )
             if score > 0:
                 scored.append((doc, score))
         scored.sort(key=lambda pair: pair[1], reverse=True)
@@ -101,9 +152,16 @@ class HybridRetriever:
     min_rerank_score: with a reranker, passages scoring below this are dropped (all of them, if none pass).
     """
 
-    def __init__(self, store: VectorStore, top_k: int = 4, candidates: int = 10, keyword_search: bool = True,
-                 reranker: LocalReranker | None = None, min_relevance: float = 0.0,
-                 min_rerank_score: float | None = None):
+    def __init__(
+        self,
+        store: VectorStore,
+        top_k: int = 4,
+        candidates: int = 10,
+        keyword_search: bool = True,
+        reranker: LocalReranker | None = None,
+        min_relevance: float = 0.0,
+        min_rerank_score: float | None = None,
+    ):
         self.store = store
         self.top_k = top_k
         self.candidates = candidates
@@ -119,10 +177,12 @@ class HybridRetriever:
         guides are refreshed in the background). The collection is a few dozen passages, so reading it back
         for each question is cheap."""
         current = self.store.get(include=["documents", "metadatas"])
-        version = tuple(zip(current["ids"], current["documents"]))
+        version = tuple(zip(current["ids"], current["documents"], strict=True))
         if version != self._bm25_version:
-            documents = [Document(page_content=text, metadata=meta or {})
-                         for text, meta in zip(current["documents"], current["metadatas"])]
+            documents = [
+                Document(page_content=text, metadata=meta or {})
+                for text, meta in zip(current["documents"], current["metadatas"], strict=True)
+            ]
             self._bm25, self._bm25_version = BM25(documents), version
         return self._bm25
 
@@ -153,7 +213,8 @@ class HybridRetriever:
         if self.reranker is None:
             return ranked[: self.top_k]
 
-        for hit, score in zip(ranked, self.reranker.score(query, [h.document.page_content for h in ranked])):
+        scores = self.reranker.score(query, [h.document.page_content for h in ranked])
+        for hit, score in zip(ranked, scores, strict=True):
             hit.rerank = score
         ranked.sort(key=lambda h: h.rerank, reverse=True)
         if self.min_rerank_score is not None:

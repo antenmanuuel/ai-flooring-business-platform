@@ -1,4 +1,5 @@
 """Settings for the AI assistant, read from environment variables or ai/.env (see .env.example)."""
+
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict

@@ -1,4 +1,5 @@
 """The ChromaDB vector store and the embedding model that fills it."""
+
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
@@ -56,11 +57,12 @@ def replace_kind(store: Chroma, documents: list[Document], kind: str) -> bool:
     current = store.get(include=["documents", "metadatas"])
     old = {
         doc_id: (text, meta)
-        for doc_id, text, meta in zip(current["ids"], current["documents"], current["metadatas"])
+        for doc_id, text, meta in zip(current["ids"], current["documents"], current["metadatas"], strict=True)
         if str((meta or {}).get("source", "")).startswith(prefix)
     }
-    if sorted((text, sorted((meta or {}).items())) for text, meta in old.values()) == \
-            sorted((d.page_content, sorted(d.metadata.items())) for d in documents):
+    if sorted((text, sorted((meta or {}).items())) for text, meta in old.values()) == sorted(
+        (d.page_content, sorted(d.metadata.items())) for d in documents
+    ):
         return False
     if old:
         store.delete(ids=list(old))

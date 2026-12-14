@@ -4,7 +4,8 @@ import time
 from fastapi import Request
 from fastapi.testclient import TestClient
 
-from app.main import RateLimiter, client_key, create_app
+from app.limits import RateLimiter, client_key
+from app.main import create_app
 from app.rag import Assistant
 
 
@@ -34,10 +35,15 @@ def test_chat_streams_sources_tokens_and_done(client):
 
 
 def test_each_assistant_can_use_its_own_model(settings, store):
-    custom = settings.model_copy(update={"public_model": "", "client_model": "claude-sonnet-5-5", "admin_model": "claude-haiku-5-5"})
+    custom = settings.model_copy(
+        update={"public_model": "", "client_model": "claude-sonnet-5-5", "admin_model": "claude-haiku-5-5"}
+    )
     with TestClient(create_app_with(custom, store)) as client:
         assert client.get("/api/assistant/health").json()["models"] == {
-            "public": "claude-opus-5-5", "client": "claude-sonnet-5-5", "admin": "claude-haiku-5-5"}
+            "public": "claude-opus-5-5",
+            "client": "claude-sonnet-5-5",
+            "admin": "claude-haiku-5-5",
+        }
 
 
 def create_app_with(settings, store):
@@ -47,9 +53,12 @@ def create_app_with(settings, store):
 
 
 def test_llm_settings_per_model(settings):
-    from app.main import make_llm
+    from app.components import make_llm
+
     haiku = make_llm(settings, "claude-haiku-5-5")
-    assert haiku.model == "claude-haiku-5-5" and haiku.thinking == {"type": "disabled"} and haiku.reasoning_effort == "low"
+    assert (
+        haiku.model == "claude-haiku-5-5" and haiku.thinking == {"type": "disabled"} and haiku.reasoning_effort == "low"
+    )
     opus = make_llm(settings)  # Claude Opus 5.5 can't turn thinking off: only the effort is lowered
     assert opus.model == "claude-opus-5-5" and opus.thinking is None and opus.reasoning_effort == "low"
 
@@ -64,12 +73,15 @@ def test_each_answer_is_logged_and_can_be_rated(app, client):
 
     assert client.post("/api/assistant/feedback", json={"id": answer_id, "rating": "down"}).status_code == 204
     assert client.post("/api/assistant/feedback", json={"id": answer_id, "rating": "up"}).status_code == 204  # changed
-    assert [tuple(r) for r in app.state.question_log.rows("SELECT question_id, rating FROM feedback")] == [(answer_id, "up")]
+    assert [tuple(r) for r in app.state.question_log.rows("SELECT question_id, rating FROM feedback")] == [
+        (answer_id, "up")
+    ]
 
 
 def test_guardrail_blocks_are_logged_with_their_cost(settings, store, retriever, fake_llm):
-    from app.guardrails import OFF_TOPIC_REPLY, Guardrails, QuestionVerdict
     from test_guardrails import FakeAnthropic
+
+    from app.guardrails import OFF_TOPIC_REPLY, Guardrails, QuestionVerdict
 
     app = create_app(settings)
     guard = Guardrails(FakeAnthropic(QuestionVerdict(category="off_topic", reason="weather")))
@@ -132,7 +144,10 @@ def test_site_wide_daily_limit_covers_every_visitor(settings, store, retriever, 
     app.state.assistant = Assistant(retriever, fake_llm)
     with TestClient(app) as client:
         for ip in ("203.0.113.1", "203.0.113.2"):
-            assert client.post("/api/assistant/chat", json={"message": "Hi"}, headers={"X-Forwarded-For": ip}).status_code == 200
+            assert (
+                client.post("/api/assistant/chat", json={"message": "Hi"}, headers={"X-Forwarded-For": ip}).status_code
+                == 200
+            )
         refused = client.post("/api/assistant/chat", json={"message": "Hi"}, headers={"X-Forwarded-For": "203.0.113.3"})
         assert refused.status_code == 429 and "all the questions it can for today" in refused.json()["detail"]
 

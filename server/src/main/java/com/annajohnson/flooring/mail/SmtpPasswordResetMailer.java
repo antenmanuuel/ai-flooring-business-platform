@@ -27,6 +27,7 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
 
 	private final JavaMailSenderImpl sender; // null when SMTP isn't set up
 	private final String from;
+	private final String businessPhone;
 	private final ExecutorService background = Executors.newSingleThreadExecutor(r -> {
 		Thread thread = new Thread(r, "password-reset-mail");
 		thread.setDaemon(true);
@@ -35,8 +36,10 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
 
 	public SmtpPasswordResetMailer(@Value("${app.mail.smtp-host:}") String host,
 			@Value("${app.mail.smtp-port:587}") int port, @Value("${app.mail.smtp-username:}") String username,
-			@Value("${app.mail.smtp-password:}") String password, @Value("${app.mail.from:}") String from) {
+			@Value("${app.mail.smtp-password:}") String password, @Value("${app.mail.from:}") String from,
+			@Value("${app.business-phone:(313) 555-0142}") String businessPhone) {
 		this.from = from.isBlank() ? username : from;
+		this.businessPhone = businessPhone;
 		if (host.isBlank()) {
 			this.sender = null;
 			log.info("SMTP isn't set up (SMTP_HOST is empty): password reset links will be written to this log.");
@@ -83,8 +86,8 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
 				If you didn't ask for this, you can ignore this email; your password won't change.
 
 				Anna Flooring
-				(313) 555-0142
-				""".formatted(firstName, link));
+				%s
+				""".formatted(firstName, link, businessPhone));
 		background.execute(() -> {
 			try {
 				sender.send(message);

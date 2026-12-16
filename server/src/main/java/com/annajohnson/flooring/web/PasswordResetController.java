@@ -1,5 +1,7 @@
 package com.annajohnson.flooring.web;
 
+import static com.annajohnson.flooring.web.RequestBodies.readString;
+
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -145,10 +147,5 @@ public class PasswordResetController {
 		catch (NoSuchAlgorithmException ex) {
 			throw new IllegalStateException(ex); // every Java runtime has SHA-256
 		}
-	}
-
-	/** Non-string values (numbers, null, missing) are treated as empty. */
-	private static String readString(Map<String, Object> body, String key) {
-		return body != null && body.get(key) instanceof String s ? s : "";
 	}
 }

@@ -1,5 +1,5 @@
-# Checks every push and pull request: the server's tests (against a MySQL service) and the
-# website's lint, tests and production build.
+# Checks every push and pull request: lint and tests for the server (against a MySQL service), the AI
+# assistant and the website, the end-to-end tests, the website's production build and the Docker images.
 name: CI
 
 on:
@@ -9,7 +9,7 @@ on:
 
 jobs:
   server:
-    name: Server tests
+    name: Server lint and tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -43,6 +43,10 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+
+      # Unused imports, trailing whitespace, final newlines (spotless-maven-plugin in pom.xml).
+      - name: Lint
+        run: ./mvnw -B -ntp spotless:check
 
       # Compiles, runs the tests (they create and use anna_flooring_springboot_test), builds the jar.
       - name: Test and build
@@ -105,7 +109,7 @@ jobs:
           retention-days: 7
 
   ai:
-    name: AI assistant tests
+    name: AI assistant lint and tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -119,6 +123,9 @@ jobs:
           cache-dependency-glob: ai/uv.lock
       # The tests use LangChain's fake chat model and fake embeddings: no API key or model download.
       - run: uv sync --frozen
+      # ruff settings are in pyproject.toml.
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
       - run: uv run pytest -q
 
   docker:

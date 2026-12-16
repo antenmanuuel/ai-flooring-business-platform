@@ -1,5 +1,7 @@
 package com.annajohnson.flooring.web;
 
+import static com.annajohnson.flooring.web.RequestBodies.readString;
+
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -198,11 +200,6 @@ public class AuthController {
 	@GetMapping("/me")
 	public Map<String, PublicClient> me(@RequestAttribute(AuthInterceptor.CURRENT_CLIENT) ClientRow client) {
 		return Map.of("client", PublicClient.from(client));
-	}
-
-	/** Non-string values (numbers, null, missing) are treated as empty. */
-	private static String readString(Map<String, Object> body, String key) {
-		return body != null && body.get(key) instanceof String s ? s : "";
 	}
 
 	private static void requireText(Map<String, String> errors, String field, String label, String value, int max) {

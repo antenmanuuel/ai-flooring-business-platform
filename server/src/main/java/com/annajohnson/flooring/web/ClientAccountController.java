@@ -1,5 +1,7 @@
 package com.annajohnson.flooring.web;
 
+import static com.annajohnson.flooring.web.RequestBodies.readString;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -80,10 +82,5 @@ public class ClientAccountController {
 		return ResponseEntity.noContent()
 			.header(HttpHeaders.SET_COOKIE, authCookies.login(jwt.sign(updated), request).toString())
 			.build();
-	}
-
-	/** Non-string values (numbers, null, missing) are treated as empty. */
-	private static String readString(Map<String, Object> body, String key) {
-		return body != null && body.get(key) instanceof String s ? s : "";
 	}
 }

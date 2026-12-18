@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import api from '../api/client'
+import { business } from '../business'
 import FormField from '../components/FormField'
 import SiteHeader from '../components/SiteHeader'
 
@@ -53,7 +54,7 @@ function ForgotPassword() {
                 {sentMessage}
               </p>
               <p className="mt-4 text-sm text-muted">
-                No email? Check your spam folder, or call us at (313) 555-0142.
+                No email? Check your spam folder, or call us at {business.phone}.
               </p>
             </>
           ) : (

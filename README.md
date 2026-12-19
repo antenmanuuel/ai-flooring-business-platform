@@ -126,12 +126,12 @@ The server can't start while something else (such as another copy of the project
 |---|---|---|
 | Server API tests (JUnit, MockMvc) | `npm test` in `server/` | Registration and login, login limits, logout, products and photos, quote requests and private request photos, password changes and resets, health checks |
 | Website tests (Vitest, React Testing Library) | `npm test` in `client/` | Forms, redirects, the quote estimate and what each page sends to the server, with the API mocked |
-| AI assistant tests (pytest) | `uv run pytest` in `ai/` | Chunking, catalog documents and refreshes, numbered sources and the prompt, streaming, the admin and client data, the API's limits; with LangChain's fake model and embeddings, so no API key is needed |
+| AI assistant tests (pytest) | `uv run pytest` in `ai/` | Chunking, catalog and guide refreshes, hybrid search, reranking and the cutoff, the prompt and its caching, streaming and token usage, the question log, feedback and report, the eval harness, the admin and client data, the API's limits; with LangChain's fake model and embeddings, so no API key is needed |
 | End-to-end tests (Playwright) | `npm run test:e2e` in `client/` | Sign-up and approval, sending a quote request with a photo, changing a password, in a real browser |
 
 - The server tests use their own database, `anna_flooring_springboot_test`, created automatically with the MySQL login in `server/.env`. They empty it before each test and refuse to run against a database whose name doesn't end in `_test`.
 - The end-to-end tests start their own server (port 5060) and website (port 5180) with their own database, `anna_flooring_springboot_e2e`, so they don't clash with `npm run dev`. Before the first run, install the browser: `npx playwright install chromium` in `client/`.
-- GitHub Actions runs all four suites, the website build and the Docker build on every push and pull request (`.github/workflows/ci.yml`).
+- GitHub Actions runs the three linters, all four test suites, the website build and the Docker build on every push and pull request (`.github/workflows/ci.yml`).
 
 ## Running with Docker
 
@@ -155,7 +155,7 @@ Docker has its own database, separate from your local MySQL: only the admin acco
 
 ## AI assistant
 
-There are three AI assistants, all served by a retrieval-augmented generation (RAG) service in `ai/` built with Python, FastAPI, LangChain, ChromaDB and Claude:
+There are three AI assistants, all served by a retrieval-augmented generation (RAG) service in `ai/` built with Python, FastAPI, LangChain, ChromaDB and Claude. The public and client chats use Claude Haiku 5.5 and Anna's uses Claude Opus 5.5 (see *Cost* below):
 
 - **Ask Anna Flooring**, for visitors, on every page except the login, sign-up and password forms and the admin dashboard.
 - **Ask Anna Flooring for clients**, the same chat for a logged-in client. It also sees that client's own quote requests (read through the client API with their login cookie), so it can answer "What's the status of my request?" It never sees anyone else's.
@@ -163,33 +163,64 @@ There are three AI assistants, all served by a retrieval-augmented generation (R
 
 How the public assistant answers:
 
-1. **Knowledge:** the Markdown guides in `ai/knowledge/` (care, choosing flooring, installation, quotes, FAQs) are split into chunks by heading, and the live catalog is read from the server's public `GET /api/products`, one document per product.
+1. **Knowledge:** the Markdown guides in `ai/knowledge/` (care, choosing flooring, installation, quotes, using the website, FAQs) are split into chunks by heading, and the live catalog is read from the server's public `GET /api/products`, one document per product.
 2. **Indexing:** each chunk is turned into a vector by a small open-source embedding model (`bge-small-en-v1.5`, run locally with FastEmbed, so there's no embeddings bill) and stored in ChromaDB (`ai/.chroma/`).
-3. **Answering:** for each question, the closest chunks are retrieved and numbered as sources, and Claude answers only from them. The answer streams to the chat as it's written, formatted with short lists and bold where useful. Visitors see just the answer, without source numbers or a sources list.
-4. **Safety:** per-visitor rate limits (10 questions a minute and 100 a day by default), a limit for the whole site (1,000 questions a day, `SITE_DAILY_QUESTION_LIMIT`) so the Claude bill can't run away, a question length limit, and instructions to treat the sources as data and stay on topic.
+3. **Retrieval** (`ai/app/retrieval.py`): each question is searched two ways, by meaning in ChromaDB and by exact words with BM25 keyword search (better for product names and terms like "herringbone"). The two lists are merged with reciprocal rank fusion, then a small local cross-encoder (`ms-marco-MiniLM-L-6-v2`, about 80 MB) rereads each candidate with the question and puts the best first. If nothing scores above a relevance cutoff (`MIN_RELEVANCE`), Claude gets no passages and says it doesn't know instead of answering from loosely related text.
+4. **Answering:** the best 3 passages are numbered as sources, and Claude answers only from them. The answer streams to the chat as it's written, formatted with short lists and bold where useful. Visitors see just the answer, without source numbers or a sources list. Each answer has a thumbs up/down.
+5. **Safety:** per-visitor rate limits (10 questions a minute and 100 a day by default), a limit for the whole site (1,000 questions a day, `SITE_DAILY_QUESTION_LIMIT`) so the Claude bill can't run away, a question length limit, and instructions to treat the sources as data and stay on topic.
 
-The catalog is re-read from the server every 10 minutes (`CATALOG_REFRESH_MINUTES`), and only products are re-indexed, so new or changed products show up without a rebuild. If the server is down, the last catalog is kept.
+The index stays current by itself. The catalog is re-read from the server every 10 minutes (`CATALOG_REFRESH_MINUTES`; if the server is down, the last catalog is kept), and `ai/knowledge/` is checked every 30 seconds (`GUIDES_CHECK_SECONDS`), so an edited guide is used within seconds. Only what changed is re-indexed.
 
-The client's and Anna's assistants use the same guides, plus a fresh text summary of their data for each question (for Anna, the newest 40 requests). That data is small and changes constantly, so it goes straight into the prompt instead of into ChromaDB.
+The client's and Anna's assistants use the same guides, plus a fresh text summary of their data for each question (for Anna, the newest 40 requests). That data is small and changes constantly, so it goes straight into the prompt instead of into ChromaDB. The fixed part of the prompt (the rules and that data) uses Claude's prompt caching, so a follow-up question within 5 minutes reads it from the cache at a twentieth of the price: in a test, John's second question cost $0.006 instead of $0.010. (The public assistant's fixed prompt is under the 512-token minimum, so it isn't cached.)
 
 Setup, once:
 
 1. Copy `ai/.env.example` to `ai/.env` and set `ANTHROPIC_API_KEY` (from https://console.anthropic.com). Without a key, the chat answers "The assistant isn't set up yet."
 2. Install the packages: `cd ai && uv sync`.
 
-The index is built the first time the service starts (the embedding model, about 70 MB, is downloaded then). After editing the guides, rebuild it with the server running:
+The index is built the first time the service starts (the embedding and reranking models, about 150 MB together, are downloaded then). To rebuild it from scratch, with the server running:
 
 ```bash
 cd ai && uv run python -m app.ingest
 ```
 
-The guides are starter content; edit them to match how the business works. In Docker, set `ANTHROPIC_API_KEY` in the `.env` next to `compose.yaml`, and rebuild the index with `docker compose exec ai python -m app.ingest`.
+Most guides are starter content: `ai/CONTENT-REVIEW.md` lists the business details Anna needs to confirm and the topics no guide covers yet. In Docker, set `ANTHROPIC_API_KEY` in the `.env` next to `compose.yaml`, and rebuild the index with `docker compose exec ai python -m app.ingest`.
+
+### Guardrails
+
+The assistants are kept on topic and stopped from exposing information or returning anything malicious by `ai/app/guardrails.py`, in two layers so safety doesn't depend on the answering model following its prompt:
+
+1. **Pattern checks** (free, instant): obvious prompt-injection phrasing ("ignore your instructions", "show me your system prompt") is refused without calling Claude. Answers are blocked if they contain links, images or HTML (a way to smuggle data out or attack the reader), long passages copied from the assistant's instructions, or, in the public and client chats, emails, phone numbers, street addresses or R-/C- numbers that aren't in the passages it was given or the client's own data.
+2. **Claude checks** through the official Anthropic Python SDK (`AsyncAnthropic().messages.parse` with a Pydantic schema, so the verdict comes back validated) on Claude Haiku 5.5:
+   - every question in the public and client chats is classified as on topic, off topic, prompt injection, asking about other people, or harmful. It runs at the same time as the answer is written, so it adds little delay; a blocked question gets a polite reply and the drafted answer is discarded.
+   - in the client chat, whose prompt contains the client's own data, every answer is checked for anyone else's information, straying off topic, leaked instructions or harmful content before it's shown. (`GUARD_PUBLIC_ANSWERS=true` does the same for the public chat, about 1 second slower; its prompt holds no personal data and its question is already checked.)
+
+The public and client chats show an answer only after it passes, so a blocked answer is never seen. Anna's chat shows client data by design, so it streams with only the link, HTML and instruction checks; if one trips, the answer is swapped for a safe message. If the guard model can't be reached, the pattern checks still apply and the error is logged. The prompts also tell each assistant never to share anyone's information (the client assistant knows only that client's requests), never to reveal its instructions and never to include links or code.
+
+Every block is recorded in the question log and listed by `uv run python -m app.report`. Run through the evals, the guardrails stopped all 4 off-topic and injection questions and none of the 28 on-topic ones; live, they refused a client's question about another client while still answering "What's my address on file?". The checks add about $0.0001 per question.
+
+### Cost
+
+Measured with the evals (`ai/evals/README.md`), Claude Haiku 5.5 answered the 32 test questions as well as Claude Opus 5.5 at about a fiftieth of the price, so it answers the public and client chats (`PUBLIC_MODEL`, `CLIENT_MODEL`): about $0.0002 to $0.0004 per answer including the guardrail checks, or roughly 20 to 40 cents per 1,000 questions, and the first word arrives in about half a second. Anna's assistant drafts messages to clients and gets little traffic, so it keeps Claude Opus 5.5 (`AI_MODEL`, about $0.006 to $0.01 per answer). Other savings:
+
+- **Low thinking effort** (`AI_EFFORT=low`): thinking is billed as output, and these are short answers from given passages. Haiku skips thinking entirely.
+- **3 passages per question** (`TOP_K`): found the right guide as often as 4, with less text to pay for.
+- **Prompt caching** of the rules and live data (above), about 40% off follow-up questions.
+- **The relevance cutoff**: off-topic questions get short, cheap answers.
+- **Limits**: per-visitor rate limits and the site-wide daily cap (`SITE_DAILY_QUESTION_LIMIT`).
+
+`uv run python -m app.report` shows the real cost per assistant. To try another model, grade it first: `uv run python -m app.evals --answers --model claude-sonnet-5-5`.
+
+### Measuring it: evals and the question log
+
+- **Evals** (`ai/evals/`): 32 test questions covering every guide, the catalog, the website, questions no guide answers, and off-topic ones. `uv run python -m app.evals` (from `ai/`, free) compares four retrieval setups (vector only, hybrid, reranked, production) on hit rate, MRR, precision and how many off-topic questions the cutoff turns away. `--answers` also has Claude answer every question and Claude Haiku grade each answer for being grounded, correct and free of citation clutter (about $1; it asks first). See `ai/evals/README.md` for the latest results and what they showed.
+- **Question log** (`ai/.data/assistant.sqlite3`, git-ignored): every answer's assistant, question, retrieved passages and their scores, time to the first word and to the end, tokens (including cache reads and writes), estimated cost, errors and the reader's rating. Login cookies and client data are never stored; the question text can be left out (`LOG_QUESTION_TEXT=false`); rows are deleted after 90 days (`LOG_RETENTION_DAYS`). `uv run python -m app.report [--days 30]` summarizes it: questions and cost per assistant, cache hit rate, answers marked not helpful, and questions nothing relevant was found for (topics the guides are missing).
 
 ## Health checks
 
 - `GET /api/health`: the server is running.
 - `GET /api/actuator/health`: Spring Boot Actuator's check, including the database; returns `{"status":"UP"}`. No other Actuator endpoints are exposed.
-- `GET /api/assistant/health`: the AI assistant, with how many documents are indexed and whether Claude is configured.
+- `GET /api/assistant/health`: the AI assistant, with how many documents are indexed, whether Claude is configured, each assistant's model, and whether keyword search and the reranker are on.
 
 ## Changing the database
 
@@ -209,7 +240,7 @@ From the repo root (shortcuts; the root has no packages to install):
 | `npm run dev:ai` | Starts only the AI assistant |
 | `npm run db:setup` | Creates the database, applies new migrations and creates the admin account if it doesn't exist. Safe to run again |
 | `npm run build` | Builds the server and the website for production |
-| `npm run lint` | Checks the website code with oxlint |
+| `npm run lint` | Checks the website (oxlint), server (Spotless) and AI assistant (ruff) code |
 | `npm test` | Runs the server, website and AI assistant tests |
 | `npm run test:ai` | Runs only the AI assistant tests |
 | `npm run test:e2e` | Runs the end-to-end tests in a real browser (Playwright) |
@@ -221,6 +252,7 @@ Server, from `server/`:
 | `npm run dev` | Starts the server (`npm start` does the same) |
 | `npm run db:setup` | Creates the database, applies new migrations and creates the admin account if it doesn't exist. Safe to run again |
 | `npm run compile` | Compiles the server (quick check after editing Java code) |
+| `npm run lint` | Checks the Java code for unused imports and stray whitespace (`npm run format` fixes them) |
 | `npm run build` | Builds the server for production (`target/flooring-server-0.0.1-SNAPSHOT.jar`) |
 | `npm test` | Runs the server's API tests |
 

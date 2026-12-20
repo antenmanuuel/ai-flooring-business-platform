@@ -6,7 +6,6 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.regex.Pattern;
 
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpHeaders;
@@ -41,12 +40,6 @@ import jakarta.servlet.http.HttpServletRequest;
 @RequestMapping("/api/auth")
 public class AuthController {
 
-	private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
-	// 7 to 20 characters: digits, spaces, and + ( ) - . e.g. (555) 123-4567
-	private static final Pattern PHONE_PATTERN = Pattern.compile("^[0-9+()\\-. ]{7,20}$");
-	// 3 to 10 letters, digits, spaces or dashes, so non-US postal codes work too, e.g. 48201 or 48201-1234
-	private static final Pattern ZIP_PATTERN = Pattern.compile("^[A-Za-z0-9\\- ]{3,10}$");
-
 	private final ClientRepository clients;
 	private final BCryptPasswordEncoder passwords;
 	private final JwtService jwt;
@@ -75,28 +68,9 @@ public class AuthController {
 	 */
 	@PostMapping("/register")
 	public ResponseEntity<Map<String, PublicClient>> register(@RequestBody(required = false) Map<String, Object> body) {
-		String firstName = readString(body, "firstName").strip();
-		String lastName = readString(body, "lastName").strip();
-		String email = readString(body, "email").strip().toLowerCase(Locale.ROOT);
-		String address = readString(body, "address").strip();
-		String city = readString(body, "city").strip();
-		String state = readString(body, "state").strip();
-		String zipCode = readString(body, "zipCode").strip();
-		String country = readString(body, "country").strip();
-		String phone = readString(body, "phone").strip();
 		String password = readString(body, "password");
-
 		Map<String, String> errors = new LinkedHashMap<>();
-		requireText(errors, "firstName", "First name", firstName, 50);
-		requireText(errors, "lastName", "Last name", lastName, 50);
-		if (!EMAIL_PATTERN.matcher(email).matches()) errors.put("email", "Enter a valid email address.");
-		else if (email.length() > 255) errors.put("email", "Email must be 255 characters or fewer.");
-		requireText(errors, "address", "Street address", address, 255);
-		requireText(errors, "city", "City", city, 100);
-		requireText(errors, "state", "State", state, 100);
-		if (!ZIP_PATTERN.matcher(zipCode).matches()) errors.put("zipCode", "Enter a valid ZIP code.");
-		requireText(errors, "country", "Country", country, 100);
-		if (!PHONE_PATTERN.matcher(phone).matches()) errors.put("phone", "Enter a valid phone number.");
+		ContactFields c = ContactFields.read(body, errors);
 		String passwordProblem = PasswordRules.problemWith(password);
 		if (passwordProblem != null) errors.put("password", passwordProblem);
 
@@ -106,15 +80,16 @@ public class AuthController {
 
 		long id;
 		try {
-			id = clients.insert(new NewClient(firstName, lastName, email, address, city, state, zipCode, country,
-					phone, passwords.encode(password)));
+			id = clients.insert(new NewClient(c.firstName(), c.lastName(), c.email(), c.address(), c.city(), c.state(),
+					c.zipCode(), c.country(), c.phone(), passwords.encode(password)));
 		}
 		catch (DuplicateKeyException ex) {
 			String message = "An account with this email already exists.";
 			throw new ApiException(HttpStatus.CONFLICT, message, Map.of("email", message));
 		}
 
-		PublicClient created = new PublicClient(id, firstName, lastName, email, "client", address, city, state, zipCode);
+		PublicClient created = new PublicClient(id, c.firstName(), c.lastName(), c.email(), "client", c.address(),
+				c.city(), c.state(), c.zipCode());
 		return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("client", created));
 	}
 
@@ -200,10 +175,5 @@ public class AuthController {
 	@GetMapping("/me")
 	public Map<String, PublicClient> me(@RequestAttribute(AuthInterceptor.CURRENT_CLIENT) ClientRow client) {
 		return Map.of("client", PublicClient.from(client));
-	}
-
-	private static void requireText(Map<String, String> errors, String field, String label, String value, int max) {
-		if (value.isEmpty()) errors.put(field, label + " is required.");
-		else if (value.length() > max) errors.put(field, label + " must be " + max + " characters or fewer.");
 	}
 }

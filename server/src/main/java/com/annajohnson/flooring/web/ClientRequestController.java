@@ -1,23 +1,30 @@
 package com.annajohnson.flooring.web;
 
+import static com.annajohnson.flooring.web.FormFields.optionalText;
+import static com.annajohnson.flooring.web.FormFields.readDate;
+import static com.annajohnson.flooring.web.FormFields.readId;
+import static com.annajohnson.flooring.web.FormFields.readNumber;
+import static com.annajohnson.flooring.web.FormFields.requiredText;
+import static com.annajohnson.flooring.web.FormFields.text;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -27,6 +34,13 @@ import com.annajohnson.flooring.BusinessTime;
 import com.annajohnson.flooring.auth.AuthInterceptor;
 import com.annajohnson.flooring.client.ClientRow;
 import com.annajohnson.flooring.product.ProductRepository;
+import com.annajohnson.flooring.project.Invoice;
+import com.annajohnson.flooring.project.InvoiceRepository;
+import com.annajohnson.flooring.project.OrderRepository;
+import com.annajohnson.flooring.project.ProjectWorkflow;
+import com.annajohnson.flooring.project.Quote;
+import com.annajohnson.flooring.project.QuoteRepository;
+import com.annajohnson.flooring.project.WorkOrder;
 import com.annajohnson.flooring.request.NewRequest;
 import com.annajohnson.flooring.request.RequestDetails;
 import com.annajohnson.flooring.request.RequestRepository;
@@ -43,9 +57,8 @@ public class ClientRequestController {
 
 	private static final List<String> PATTERNS = List.of("Straight", "Diagonal", "Herringbone", "Chevron");
 	private static final int MAX_ROOMS = 20;
-	// A plain number with at most 2 decimal places, e.g. 12, 12.5 or 12.50.
-	private static final Pattern NUMBER_PATTERN = Pattern.compile("^\\d+(\\.\\d{1,2})?$");
-	private static final Pattern DATE_PATTERN = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
+	static final String PAST_DATE = "The installation date can't be in the past.";
+	private static final String NOT_FOUND = "Project not found.";
 	private static final BigDecimal MAX_AREA = new BigDecimal("9999999.99");
 
 	private final RequestRepository requests;
@@ -53,14 +66,23 @@ public class ClientRequestController {
 	private final ImageStorage images;
 	private final JsonMapper json;
 	private final BusinessTime businessTime;
+	private final QuoteRepository quotes;
+	private final OrderRepository orders;
+	private final InvoiceRepository invoices;
+	private final ProjectWorkflow workflow;
 
 	public ClientRequestController(RequestRepository requests, ProductRepository products, ImageStorage images,
-			JsonMapper json, BusinessTime businessTime) {
+			JsonMapper json, BusinessTime businessTime, QuoteRepository quotes, OrderRepository orders,
+			InvoiceRepository invoices, ProjectWorkflow workflow) {
 		this.requests = requests;
 		this.products = products;
 		this.images = images;
 		this.json = json;
 		this.businessTime = businessTime;
+		this.quotes = quotes;
+		this.orders = orders;
+		this.invoices = invoices;
+		this.workflow = workflow;
 	}
 
 	public record CreatedResponse(long id) {
@@ -126,14 +148,71 @@ public class ClientRequestController {
 		return Map.of("requests", requests.findSummariesByClient(client.id()));
 	}
 
-	/** One of the client's own requests, with its rooms and photos. */
+	/** Everything the client sees about one project: the request, Anna's quotes, the order and its invoice. */
+	public record ProjectResponse(RequestDetails request, List<Quote> quotes, WorkOrder order, Invoice invoice) {
+	}
+
+	/**
+	 * One of the client's own requests, with its rooms and photos, every quote (newest first), the order (without
+	 * Anna's notes) and its invoice with payments.
+	 */
 	@GetMapping("/{id}")
-	public Map<String, RequestDetails> get(@RequestAttribute(AuthInterceptor.CURRENT_CLIENT) ClientRow client,
+	public ProjectResponse get(@RequestAttribute(AuthInterceptor.CURRENT_CLIENT) ClientRow client,
 			@PathVariable String id) {
-		String notFound = "Project not found.";
-		RequestDetails request = requests.findForClient(PathIds.parse(id, notFound), client.id())
-			.orElseThrow(() -> ApiException.notFound(notFound));
-		return Map.of("request", request);
+		RequestDetails request = requests.findForClient(PathIds.parse(id, NOT_FOUND), client.id())
+			.orElseThrow(() -> ApiException.notFound(NOT_FOUND));
+		WorkOrder order = orders.findByRequest(request.id()).map(WorkOrder::withoutNotes).orElse(null);
+		Invoice invoice = order == null ? null : invoices.findOpenForOrder(order.id()).orElse(null);
+		return new ProjectResponse(request, quotes.findByRequest(request.id()), order, invoice);
+	}
+
+	/**
+	 * Body: { action: 'accept' | 'decline' | 'counter', message? }. The answer to the open quote; asking for changes
+	 * (counter) needs a message. Accepting creates the order. Anna is emailed.
+	 */
+	@PostMapping("/{id}/answer")
+	public ResponseEntity<Void> answer(@RequestAttribute(AuthInterceptor.CURRENT_CLIENT) ClientRow client,
+			@PathVariable String id, @RequestBody(required = false) Map<String, Object> body) {
+		Map<String, Object> b = body == null ? Map.of() : body;
+		Map<String, String> errors = new LinkedHashMap<>();
+		String action = text(b.get("action"));
+		if (!List.of("accept", "decline", "counter").contains(action)) {
+			throw new ApiException(HttpStatus.BAD_REQUEST, "Choose accept, decline or counter.");
+		}
+		String message = optionalText(errors, "message", b.get("message"), "Message", 2000);
+		if ("counter".equals(action) && message == null && !errors.containsKey("message")) {
+			errors.put("message", "Tell Anna what you'd like changed.");
+		}
+		FormFields.check(errors);
+		workflow.answerQuote(client.id(), PathIds.parse(id, NOT_FOUND), action, message);
+		return ResponseEntity.noContent().build();
+	}
+
+	/**
+	 * Body: { address, preferredDate?, budget?, notes? }, checked like the request form. Only while the request is
+	 * waiting for a first quote.
+	 */
+	@PatchMapping("/{id}")
+	public ResponseEntity<Void> updateDetails(@RequestAttribute(AuthInterceptor.CURRENT_CLIENT) ClientRow client,
+			@PathVariable String id, @RequestBody(required = false) Map<String, Object> body) {
+		Map<String, Object> b = body == null ? Map.of() : body;
+		Map<String, String> errors = new LinkedHashMap<>();
+		String address = requiredText(errors, "address", b.get("address"), "Service address", 255);
+		LocalDate preferredDate = readDate(errors, "preferredDate", b.get("preferredDate"), businessTime.today(),
+				PAST_DATE);
+		BigDecimal budget = readNumber(errors, "budget", b.get("budget"), "Budget", new BigDecimal("99999999.99"));
+		String notes = optionalText(errors, "notes", b.get("notes"), "Notes", 2000);
+		FormFields.check(errors);
+		workflow.updateRequestDetails(client.id(), PathIds.parse(id, NOT_FOUND), address, preferredDate, budget, notes);
+		return ResponseEntity.noContent().build();
+	}
+
+	/** Cancels a request that hasn't been accepted yet. Anna is emailed. */
+	@PostMapping("/{id}/cancel")
+	public ResponseEntity<Void> cancel(@RequestAttribute(AuthInterceptor.CURRENT_CLIENT) ClientRow client,
+			@PathVariable String id) {
+		workflow.cancelRequest(client.id(), PathIds.parse(id, NOT_FOUND));
+		return ResponseEntity.noContent().build();
 	}
 
 	/**
@@ -145,20 +224,8 @@ public class ClientRequestController {
 		if (address.isEmpty()) errors.put("address", "Service address is required.");
 		else if (address.length() > 255) errors.put("address", "Service address must be 255 characters or fewer.");
 
-		LocalDate preferredDate = null;
-		String dateText = text(form.get("preferredDate"));
-		if (!dateText.isEmpty()) {
-			try {
-				if (!DATE_PATTERN.matcher(dateText).matches()) throw new DateTimeParseException("", dateText, 0);
-				preferredDate = LocalDate.parse(dateText);
-				if (preferredDate.isBefore(businessTime.today())) {
-					errors.put("preferredDate", "The installation date can't be in the past.");
-				}
-			}
-			catch (DateTimeParseException ex) {
-				errors.put("preferredDate", "Enter a valid date.");
-			}
-		}
+		LocalDate preferredDate = readDate(errors, "preferredDate", form.get("preferredDate"), businessTime.today(),
+				PAST_DATE);
 
 		BigDecimal budget = readNumber(errors, "budget", form.get("budget"), "Budget", new BigDecimal("99999999.99"));
 
@@ -230,40 +297,5 @@ public class ClientRequestController {
 		return new NewRequest.Room(name, productId, length, width, areaSqft,
 				currentFlooring.isEmpty() ? null : currentFlooring, Boolean.TRUE.equals(room.get("removeExisting")),
 				pattern);
-	}
-
-	/** Non-string values (numbers, null, missing) are treated as empty. */
-	private static String text(Object value) {
-		return value instanceof String s ? s.strip() : "";
-	}
-
-	/** A positive whole number from a string like "3" or a JSON number, or 0. */
-	private static long readId(Object value) {
-		String raw = value == null ? "" : String.valueOf(value).strip();
-		try {
-			return raw.matches("\\d{1,10}") ? Long.parseLong(raw) : 0;
-		}
-		catch (NumberFormatException ex) {
-			return 0;
-		}
-	}
-
-	/** Checks an optional number field. Returns null when it's empty or has an error. */
-	private static BigDecimal readNumber(Map<String, String> errors, String field, Object value, String label,
-			BigDecimal max) {
-		if (value == null || "".equals(value)) {
-			return null;
-		}
-		String raw = String.valueOf(value).strip();
-		if (!NUMBER_PATTERN.matcher(raw).matches()) {
-			errors.put(field, label + " must be a number with up to 2 decimal places.");
-			return null;
-		}
-		BigDecimal number = new BigDecimal(raw);
-		if (number.compareTo(max) > 0) {
-			errors.put(field, label + " is too large.");
-			return null;
-		}
-		return number;
 	}
 }

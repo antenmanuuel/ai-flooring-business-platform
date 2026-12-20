@@ -133,6 +133,27 @@ public class ClientRepository {
 	}
 
 	/**
+	 * Changes a client's contact details (Anna's edit). updated_at is kept as it was, so this doesn't end the
+	 * client's sessions the way a password or status change does. Returns false if no client has that id.
+	 * @throws org.springframework.dao.DuplicateKeyException if another account already uses the email
+	 */
+	public boolean updateContact(long id, String firstName, String lastName, String email, String address,
+			String city, String state, String zipCode, String country, String phone) {
+		return jdbc.sql("""
+				UPDATE Client
+				SET first_name = ?, last_name = ?, email = ?, address = ?, city = ?, state = ?, zip_code = ?,
+				    country = ?, phone = ?, updated_at = updated_at
+				WHERE client_id = ? AND role = 'client'""")
+			.params(firstName, lastName, email, address, city, state, zipCode, country, phone, id)
+			.update() > 0;
+	}
+
+	/** The admins' email addresses, for notifications (a client answered a quote, canceled a request). */
+	public List<String> findAdminEmails() {
+		return jdbc.sql("SELECT email FROM Client WHERE role = 'admin' AND status = 'active'").query(String.class).list();
+	}
+
+	/**
 	 * Returns false if no client has that id.
 	 * @throws org.springframework.dao.DataIntegrityViolationException if the client has quote requests,
 	 * which must be kept (the foreign key blocks the delete)

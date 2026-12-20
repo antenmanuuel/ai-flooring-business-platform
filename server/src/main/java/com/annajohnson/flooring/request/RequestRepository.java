@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -25,7 +26,7 @@ public class RequestRepository {
 	// Columns of a request; preferred_date as plain text so it can't shift a day by time zone.
 	private static final String REQUEST_COLUMNS = """
 			r.request_id, r.service_address, DATE_FORMAT(r.preferred_date, '%Y-%m-%d') AS preferred_date,
-			r.budget, r.notes, r.status, r.created_at""";
+			r.budget, r.notes, r.decline_reason, r.status, r.created_at""";
 
 	private static final String ROOM_QUERY = """
 			SELECT rr.room_id, rr.request_id, rr.name, rr.length_ft, rr.width_ft, rr.area_sqft,
@@ -35,16 +36,22 @@ public class RequestRepository {
 			JOIN Product p ON p.product_id = rr.product_id
 			""";
 
-	// One line per request with its room count, total area and room names, newest first.
+	// One line per request: its rooms, the quote waiting for an answer, its order, and the open invoice's balance.
 	private static final String SUMMARY_QUERY = """
-			SELECT r.request_id, r.status, r.created_at,
-			       COUNT(rr.room_id) AS room_count,
-			       SUM(rr.area_sqft) AS total_area,
-			       GROUP_CONCAT(rr.name ORDER BY rr.room_id SEPARATOR ', ') AS room_names
+			SELECT r.request_id, r.status, r.created_at, rooms.room_count, rooms.total_area, rooms.room_names,
+			       (SELECT q.total FROM Quote q WHERE q.request_id = r.request_id AND q.status = 'sent') AS open_quote_total,
+			       o.order_id, o.status AS order_status, DATE_FORMAT(o.install_date, '%Y-%m-%d') AS install_date,
+			       i.invoice_id, i.amount - COALESCE(pay.paid, 0) AS balance_due,
+			       DATE_FORMAT(i.due_date, '%Y-%m-%d') AS invoice_due_date
 			FROM Request r
-			JOIN RequestRoom rr ON rr.request_id = r.request_id
+			JOIN (SELECT request_id, COUNT(*) AS room_count, SUM(area_sqft) AS total_area,
+			             GROUP_CONCAT(name ORDER BY room_id SEPARATOR ', ') AS room_names
+			      FROM RequestRoom GROUP BY request_id) rooms ON rooms.request_id = r.request_id
+			LEFT JOIN WorkOrder o ON o.request_id = r.request_id
+			LEFT JOIN Invoice i ON i.order_id = o.order_id AND i.voided_at IS NULL
+			LEFT JOIN (SELECT invoice_id, SUM(amount) AS paid FROM Payment GROUP BY invoice_id) pay
+			       ON pay.invoice_id = i.invoice_id
 			WHERE r.client_id = ?
-			GROUP BY r.request_id
 			ORDER BY r.created_at DESC, r.request_id DESC""";
 
 	private final JdbcClient jdbc;
@@ -89,7 +96,9 @@ public class RequestRepository {
 			.param(clientId)
 			.query((rs, n) -> new RequestSummary(rs.getLong("request_id"), rs.getString("status"),
 					rs.getTimestamp("created_at").toInstant(), rs.getInt("room_count"), rs.getBigDecimal("total_area"),
-					rs.getString("room_names")))
+					rs.getString("room_names"), rs.getBigDecimal("open_quote_total"), nullableLong(rs, "order_id"),
+					rs.getString("order_status"), rs.getString("install_date"), nullableLong(rs, "invoice_id"),
+					rs.getBigDecimal("balance_due"), rs.getString("invoice_due_date")))
 			.list();
 	}
 
@@ -103,17 +112,21 @@ public class RequestRepository {
 			.params(requestId, clientId)
 			.query((rs, n) -> mapRequestRow(rs, null))
 			.optional();
-		return row.map(r -> {
-			List<RequestRoom> rooms = jdbc.sql(ROOM_QUERY + "WHERE rr.request_id = ? ORDER BY rr.room_id")
-				.param(requestId)
-				.query(RequestRepository::mapRoom)
-				.list();
-			List<String> photos = jdbc.sql("SELECT image_url FROM RequestPhoto WHERE request_id = ? ORDER BY photo_id")
-				.param(requestId)
-				.query(String.class)
-				.list();
-			return r.withRooms(rooms, photos);
-		});
+		return row.map(r -> r.withRooms(roomsOf(requestId), photosOf(requestId)));
+	}
+
+	private List<RequestRoom> roomsOf(long requestId) {
+		return jdbc.sql(ROOM_QUERY + "WHERE rr.request_id = ? ORDER BY rr.room_id")
+			.param(requestId)
+			.query(RequestRepository::mapRoom)
+			.list();
+	}
+
+	private List<String> photosOf(long requestId) {
+		return jdbc.sql("SELECT image_url FROM RequestPhoto WHERE request_id = ? ORDER BY photo_id")
+			.param(requestId)
+			.query(String.class)
+			.list();
 	}
 
 	/**
@@ -154,6 +167,54 @@ public class RequestRepository {
 			.toList();
 	}
 
+	/** One request with its client, rooms and photos (admin). */
+	public Optional<RequestDetails> findWithClient(long requestId) {
+		Optional<RequestRow> row = jdbc.sql("SELECT " + REQUEST_COLUMNS + """
+				, c.client_id, c.first_name, c.last_name, c.email, c.phone
+				FROM Request r
+				JOIN Client c ON c.client_id = r.client_id
+				WHERE r.request_id = ?""")
+			.param(requestId)
+			.query((rs, n) -> mapRequestRow(rs, new RequestClient(rs.getLong("client_id"), rs.getString("first_name"),
+					rs.getString("last_name"), rs.getString("email"), rs.getString("phone"))))
+			.optional();
+		return row.map(r -> r.withRooms(roomsOf(requestId), photosOf(requestId)));
+	}
+
+	/**
+	 * A request's status and client, with the row locked until the transaction ends, so two changes to the same
+	 * request (say, two clicks on Accept) happen one after the other. Call inside a transaction.
+	 */
+	public Optional<RequestState> lockState(long requestId) {
+		return jdbc.sql("""
+				SELECT r.request_id, r.status, c.client_id, c.first_name, c.last_name, c.email
+				FROM Request r JOIN Client c ON c.client_id = r.client_id
+				WHERE r.request_id = ? FOR UPDATE""")
+			.param(requestId)
+			.query((rs, n) -> new RequestState(rs.getLong("request_id"), rs.getString("status"),
+					rs.getLong("client_id"), rs.getString("first_name"), rs.getString("last_name"),
+					rs.getString("email")))
+			.optional();
+	}
+
+	public void setStatus(long requestId, String status) {
+		jdbc.sql("UPDATE Request SET status = ? WHERE request_id = ?").params(status, requestId).update();
+	}
+
+	public void decline(long requestId, String reason) {
+		jdbc.sql("UPDATE Request SET status = 'rejected', decline_reason = ? WHERE request_id = ?")
+			.params(reason, requestId)
+			.update();
+	}
+
+	/** Changes a request's project details (the client can, while it waits for a first quote). */
+	public void updateDetails(long requestId, String serviceAddress, LocalDate preferredDate, BigDecimal budget,
+			String notes) {
+		jdbc.sql("UPDATE Request SET service_address = ?, preferred_date = ?, budget = ?, notes = ? WHERE request_id = ?")
+			.params(serviceAddress, preferredDate, budget, notes, requestId)
+			.update();
+	}
+
 	/** The client who sent the request a photo belongs to, if the photo exists. */
 	public Optional<Long> findPhotoOwner(String imageUrl) {
 		return jdbc.sql("""
@@ -181,19 +242,24 @@ public class RequestRepository {
 
 	/** A Request row (plus its client for the admin) before its rooms and photos are added. */
 	private record RequestRow(long id, String status, Instant createdAt, String serviceAddress, String preferredDate,
-			BigDecimal budget, String notes, RequestClient client) {
+			BigDecimal budget, String notes, String declineReason, RequestClient client) {
 
 		RequestDetails withRooms(List<RequestRoom> rooms, List<String> photos) {
 			BigDecimal totalArea = rooms.stream().map(RequestRoom::area).reduce(BigDecimal.ZERO, BigDecimal::add);
-			return new RequestDetails(id, status, createdAt, serviceAddress, preferredDate, budget, notes, client,
-					totalArea, rooms, photos);
+			return new RequestDetails(id, status, createdAt, serviceAddress, preferredDate, budget, notes, declineReason,
+					client, totalArea, rooms, photos);
 		}
 	}
 
 	private static RequestRow mapRequestRow(ResultSet rs, RequestClient client) throws SQLException {
 		return new RequestRow(rs.getLong("request_id"), rs.getString("status"), rs.getTimestamp("created_at").toInstant(),
 				rs.getString("service_address"), rs.getString("preferred_date"), rs.getBigDecimal("budget"),
-				rs.getString("notes"), client);
+				rs.getString("notes"), rs.getString("decline_reason"), client);
+	}
+
+	private static Long nullableLong(ResultSet rs, String column) throws SQLException {
+		long value = rs.getLong(column);
+		return rs.wasNull() ? null : value;
 	}
 
 	private static RequestRoom mapRoom(ResultSet rs, int rowNum) throws SQLException {

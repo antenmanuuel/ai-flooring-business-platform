@@ -1,14 +1,18 @@
 package com.annajohnson.flooring.web;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -18,12 +22,18 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.annajohnson.flooring.BusinessTime;
 import com.annajohnson.flooring.auth.AuthInterceptor;
+import com.annajohnson.flooring.auth.PasswordResetRepository;
+import com.annajohnson.flooring.auth.PasswordResets;
 import com.annajohnson.flooring.client.AdminGreeting;
 import com.annajohnson.flooring.client.ClientDetails;
 import com.annajohnson.flooring.client.ClientRepository;
 import com.annajohnson.flooring.client.ClientRow;
 import com.annajohnson.flooring.client.ClientSummary;
 import com.annajohnson.flooring.client.PendingSignup;
+import com.annajohnson.flooring.mail.Emails;
+import com.annajohnson.flooring.project.InvoiceRepository;
+import com.annajohnson.flooring.project.OrderRepository;
+import com.annajohnson.flooring.project.QuoteRepository;
 import com.annajohnson.flooring.request.NewRequestNotice;
 import com.annajohnson.flooring.request.RequestDetails;
 import com.annajohnson.flooring.request.RequestRepository;
@@ -39,19 +49,36 @@ public class AdminController {
 
 	private final ClientRepository clients;
 	private final RequestRepository requests;
+	private final QuoteRepository quotes;
+	private final OrderRepository orders;
+	private final InvoiceRepository invoices;
+	private final PasswordResetRepository resets;
+	private final PasswordResets resetLinks;
+	private final Emails emails;
 	private final BusinessTime businessTime;
 
-	public AdminController(ClientRepository clients, RequestRepository requests, BusinessTime businessTime) {
+	public AdminController(ClientRepository clients, RequestRepository requests, QuoteRepository quotes,
+			OrderRepository orders, InvoiceRepository invoices, PasswordResetRepository resets,
+			PasswordResets resetLinks, Emails emails, BusinessTime businessTime) {
 		this.clients = clients;
 		this.requests = requests;
+		this.quotes = quotes;
+		this.orders = orders;
+		this.invoices = invoices;
+		this.resets = resets;
+		this.resetLinks = resetLinks;
+		this.emails = emails;
 		this.businessTime = businessTime;
 	}
 
 	/**
-	 * The dashboard numbers. There are no quotes, orders or bills tables yet, so those are 0;
-	 * each one becomes a COUNT/SUM query when its table is added.
+	 * The dashboard numbers: requests waiting for a first quote, quotes waiting for the client's answer, orders not
+	 * yet completed or canceled, and invoices with money still owed.
 	 */
 	public record Stats(int newRequests, int openQuotes, int activeOrders, int unpaidBills) {
+	}
+
+	public record MessageResponse(String message) {
 	}
 
 	public record OverviewResponse(String greeting, String firstName, Stats stats, List<PendingSignup> pendingSignups,
@@ -73,8 +100,9 @@ public class AdminController {
 	public OverviewResponse overview(@RequestAttribute(AuthInterceptor.CURRENT_CLIENT) ClientRow admin) {
 		AdminGreeting greeting = clients.greetingFor(admin.id(), businessTime.utcOffset());
 		List<NewRequestNotice> newRequests = requests.findPending();
-		return new OverviewResponse(greeting.greeting(), greeting.firstName(), new Stats(newRequests.size(), 0, 0, 0),
-				clients.findPendingSignups(), newRequests);
+		Stats stats = new Stats(newRequests.size(), quotes.countSent(), orders.countActive(), invoices.countUnpaid());
+		return new OverviewResponse(greeting.greeting(), greeting.firstName(), stats, clients.findPendingSignups(),
+				newRequests);
 	}
 
 	/** Every client account (admins are left out). */
@@ -91,6 +119,44 @@ public class AdminController {
 		return new ClientResponse(client, requests.findSummariesByClient(client.id()));
 	}
 
+	/**
+	 * Body: { firstName, lastName, email, address, city, state, zipCode, country, phone }, checked like
+	 * registration. Doesn't end the client's sessions. Returns the updated client.
+	 */
+	@PutMapping("/clients/{id}")
+	public Map<String, ClientDetails> updateClient(@PathVariable String id,
+			@RequestBody(required = false) Map<String, Object> body) {
+		long clientId = parseId(id);
+		Map<String, String> errors = new LinkedHashMap<>();
+		ContactFields c = ContactFields.read(body, errors);
+		FormFields.check(errors);
+		boolean updated;
+		try {
+			updated = clients.updateContact(clientId, c.firstName(), c.lastName(), c.email(), c.address(), c.city(),
+					c.state(), c.zipCode(), c.country(), c.phone());
+		}
+		catch (DuplicateKeyException ex) {
+			String message = "Another account already uses this email.";
+			throw new ApiException(HttpStatus.CONFLICT, message, Map.of("email", message));
+		}
+		if (!updated) {
+			throw ApiException.notFound(CLIENT_NOT_FOUND);
+		}
+		return Map.of("client", clients.findClientDetails(clientId).orElseThrow());
+	}
+
+	/** Emails the client a link to choose a new password (Anna never sees or sets passwords). */
+	@PostMapping("/clients/{id}/password-reset")
+	public MessageResponse sendPasswordReset(@PathVariable String id) {
+		long clientId = parseId(id);
+		ClientDetails client = clients.findClientDetails(clientId).orElseThrow(() -> ApiException.notFound(CLIENT_NOT_FOUND));
+		var recipient = resets.findRecipientById(clientId)
+			.orElseThrow(() -> new ApiException(HttpStatus.CONFLICT,
+					"This account is disabled. Re-enable it before sending a reset link."));
+		resetLinks.sendLink(recipient);
+		return new MessageResponse("We've emailed " + client.email() + " a link to choose a new password. It works for 30 minutes.");
+	}
+
 	/** Body: { status: 'active' | 'disabled' }. Used for Approve, Disable and Re-enable. */
 	@PatchMapping("/clients/{id}/status")
 	public StatusResponse updateStatus(@PathVariable String id, @RequestBody(required = false) Map<String, Object> body) {
@@ -99,8 +165,10 @@ public class AdminController {
 			throw new ApiException(HttpStatus.BAD_REQUEST, "Status must be 'active' or 'disabled'.");
 		}
 		long clientId = parseId(id);
-		if (!clients.updateStatus(clientId, (String) status)) {
-			throw ApiException.notFound(CLIENT_NOT_FOUND);
+		ClientDetails before = clients.findClientDetails(clientId).orElseThrow(() -> ApiException.notFound(CLIENT_NOT_FOUND));
+		clients.updateStatus(clientId, (String) status);
+		if ("pending".equals(before.status()) && "active".equals(status)) {
+			emails.accountApproved(before.email(), before.firstName()); // the sign-up was just approved
 		}
 		return new StatusResponse(clientId, (String) status);
 	}

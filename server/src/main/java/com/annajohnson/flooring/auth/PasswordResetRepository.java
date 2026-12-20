@@ -31,6 +31,16 @@ public class PasswordResetRepository {
 			.optional();
 	}
 
+	/** The client with this id, if they can reset their password (for the link Anna sends from their page). */
+	public Optional<ResetRecipient> findRecipientById(long clientId) {
+		return jdbc.sql("""
+				SELECT client_id, first_name, email FROM Client
+				WHERE client_id = ? AND role = 'client' AND status <> 'disabled'""")
+			.param(clientId)
+			.query((rs, n) -> new ResetRecipient(rs.getLong("client_id"), rs.getString("first_name"), rs.getString("email")))
+			.optional();
+	}
+
 	/** Saves a new link for the client, replacing any older ones, so only the newest email works. */
 	public void replace(long clientId, String tokenHash, Instant expiresAt) {
 		jdbc.sql("DELETE FROM PasswordReset WHERE client_id = ?").param(clientId).update();

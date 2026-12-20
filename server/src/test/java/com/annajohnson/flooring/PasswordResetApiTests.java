@@ -6,19 +6,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import java.util.ArrayList;
-import java.util.List;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 
-import com.annajohnson.flooring.mail.PasswordResetMailer;
 
 import jakarta.servlet.http.Cookie;
 
@@ -27,36 +19,6 @@ class PasswordResetApiTests extends ApiTestSupport {
 
 	private static final String SENT = "If an account uses that email, we've sent it a link to reset the password. "
 			+ "The link works for 30 minutes.";
-
-	/** Keeps the emails instead of sending them. */
-	static class RecordingMailer implements PasswordResetMailer {
-		record Email(String to, String firstName, String link) {
-		}
-
-		final List<Email> sent = new ArrayList<>();
-
-		@Override
-		public void send(String email, String firstName, String link) {
-			sent.add(new Email(email, firstName, link));
-		}
-	}
-
-	@TestConfiguration
-	static class MailConfig {
-		@Bean
-		@Primary
-		RecordingMailer recordingMailer() {
-			return new RecordingMailer();
-		}
-	}
-
-	@Autowired
-	private RecordingMailer mailer;
-
-	@BeforeEach
-	void setUp() {
-		mailer.sent.clear();
-	}
 
 	private ResultActions postJson(String path, String body) throws Exception {
 		return mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(body));
@@ -72,8 +34,7 @@ class PasswordResetApiTests extends ApiTestSupport {
 
 	/** The token from the last email's link (http://localhost:5173/reset-password#token=...). */
 	private String lastToken() {
-		String link = mailer.sent.getLast().link();
-		assertThat(link).startsWith("http://localhost:5173/reset-password#token=");
+		String link = mail.sent().getLast().link("http://localhost:5173/reset-password#token=");
 		return link.substring(link.indexOf("#token=") + 7);
 	}
 
@@ -81,9 +42,9 @@ class PasswordResetApiTests extends ApiTestSupport {
 	void linkResetsThePasswordOnce() throws Exception {
 		insertActiveClient("Jane", "jane@example.com");
 		askForLink("Jane@Example.com").andExpect(status().isOk()).andExpect(jsonPath("$.message").value(SENT));
-		assertThat(mailer.sent).singleElement()
+		assertThat(mail.sent()).singleElement()
 			.satisfies(email -> assertThat(email.to()).isEqualTo("jane@example.com"))
-			.satisfies(email -> assertThat(email.firstName()).isEqualTo("Jane"));
+			.satisfies(email -> assertThat(email.text()).startsWith("Hi Jane,"));
 		String token = lastToken();
 
 		reset(token, "NewPassword456").andExpect(status().isNoContent());
@@ -101,7 +62,7 @@ class PasswordResetApiTests extends ApiTestSupport {
 	@Test
 	void unknownEmailGetsTheSameAnswerAndNoEmail() throws Exception {
 		askForLink("nobody@example.com").andExpect(status().isOk()).andExpect(jsonPath("$.message").value(SENT));
-		assertThat(mailer.sent).isEmpty();
+		assertThat(mail.sent()).isEmpty();
 	}
 
 	@Test
@@ -110,7 +71,7 @@ class PasswordResetApiTests extends ApiTestSupport {
 		insertClient("Dan", "dan@example.com", "client", "disabled");
 		askForLink("anna@example.com").andExpect(jsonPath("$.message").value(SENT));
 		askForLink("dan@example.com").andExpect(jsonPath("$.message").value(SENT));
-		assertThat(mailer.sent).isEmpty();
+		assertThat(mail.sent()).isEmpty();
 	}
 
 	@Test
@@ -157,7 +118,7 @@ class PasswordResetApiTests extends ApiTestSupport {
 		for (int i = 0; i < 5; i++) {
 			askForLink("jane@example.com").andExpect(status().isOk()).andExpect(jsonPath("$.message").value(SENT));
 		}
-		assertThat(mailer.sent).hasSize(3);
+		assertThat(mail.sent()).hasSize(3);
 	}
 
 	@Test

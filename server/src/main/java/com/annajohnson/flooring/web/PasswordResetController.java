@@ -2,20 +2,11 @@ package com.annajohnson.flooring.web;
 
 import static com.annajohnson.flooring.web.RequestBodies.readString;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
-import java.time.Duration;
-import java.time.Instant;
-import java.util.Base64;
-import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -27,9 +18,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.annajohnson.flooring.auth.LoginAttemptLimiter;
 import com.annajohnson.flooring.auth.PasswordResetRepository;
+import com.annajohnson.flooring.auth.PasswordResets;
 import com.annajohnson.flooring.auth.PasswordRules;
 import com.annajohnson.flooring.client.ClientRepository;
-import com.annajohnson.flooring.mail.PasswordResetMailer;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -41,7 +32,6 @@ import jakarta.servlet.http.HttpServletRequest;
 @RequestMapping("/api/auth")
 public class PasswordResetController {
 
-	public static final Duration LINK_LIFETIME = Duration.ofMinutes(30);
 	/** Reset emails asked for from one IP address, and sent to one email address, per 15 minutes. */
 	public static final int MAX_REQUESTS_PER_IP = 10;
 	public static final int MAX_EMAILS_PER_ADDRESS = 3;
@@ -56,20 +46,16 @@ public class PasswordResetController {
 	private final PasswordResetRepository resets;
 	private final ClientRepository clients;
 	private final BCryptPasswordEncoder passwords;
-	private final PasswordResetMailer mailer;
+	private final PasswordResets links;
 	private final LoginAttemptLimiter limiter;
-	private final String publicUrl;
-	private final SecureRandom random = new SecureRandom();
 
 	public PasswordResetController(PasswordResetRepository resets, ClientRepository clients,
-			BCryptPasswordEncoder passwords, PasswordResetMailer mailer, LoginAttemptLimiter limiter,
-			@Value("${app.public-url:http://localhost:5173}") String publicUrl) {
+			BCryptPasswordEncoder passwords, PasswordResets links, LoginAttemptLimiter limiter) {
 		this.resets = resets;
 		this.clients = clients;
 		this.passwords = passwords;
-		this.mailer = mailer;
+		this.links = links;
 		this.limiter = limiter;
-		this.publicUrl = publicUrl.replaceAll("/+$", "");
 	}
 
 	public record MessageResponse(String message) {
@@ -98,10 +84,7 @@ public class PasswordResetController {
 		if (!limiter.isLimited(emailKey, MAX_EMAILS_PER_ADDRESS)) {
 			resets.findRecipient(email).ifPresent(client -> {
 				limiter.recordFailure(emailKey);
-				String token = newToken();
-				resets.replace(client.id(), hash(token), Instant.now().plus(LINK_LIFETIME));
-				// In the fragment (#), which browsers never send to servers, so it can't end up in access logs.
-				mailer.send(client.email(), client.firstName(), publicUrl + "/reset-password#token=" + token);
+				links.sendLink(client);
 			});
 		}
 		return new MessageResponse(SENT);
@@ -122,30 +105,12 @@ public class PasswordResetController {
 			throw new ApiException(HttpStatus.BAD_REQUEST, "Please fix the highlighted fields.",
 					Map.of("newPassword", problem));
 		}
-		Optional<Long> owner = TOKEN_PATTERN.matcher(token).matches() ? resets.findClientForToken(hash(token))
+		Optional<Long> owner = TOKEN_PATTERN.matcher(token).matches() ? resets.findClientForToken(PasswordResets.hash(token))
 				: Optional.empty();
 		long clientId = owner.orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, INVALID_LINK));
 
 		clients.updatePassword(clientId, passwords.encode(newPassword));
 		resets.deleteForClient(clientId);
 		return ResponseEntity.noContent().build();
-	}
-
-	/** 32 random bytes as URL-safe text (43 characters). */
-	private String newToken() {
-		byte[] bytes = new byte[32];
-		random.nextBytes(bytes);
-		return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-	}
-
-	/** Only this hash is stored, so the database alone can't be used to reset anyone's password. */
-	static String hash(String token) {
-		try {
-			return HexFormat.of()
-				.formatHex(MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8)));
-		}
-		catch (NoSuchAlgorithmException ex) {
-			throw new IllegalStateException(ex); // every Java runtime has SHA-256
-		}
 	}
 }

@@ -10,6 +10,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -28,6 +29,7 @@ import jakarta.servlet.http.Cookie;
  * (application-test.properties). Every table is emptied before each test.
  */
 @SpringBootTest
+@Import(RecordingMailer.Config.class)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 public abstract class ApiTestSupport {
@@ -51,16 +53,22 @@ public abstract class ApiTestSupport {
 	@Autowired
 	private LoginAttemptLimiter limiter;
 
+	/** Every email the app "sent" during the test. */
+	@Autowired
+	protected RecordingMailer mail;
+
 	@BeforeEach
 	void resetDatabase() {
 		// Safety net: these deletes must never run against a real database.
 		String db = jdbc.sql("SELECT DATABASE()").query(String.class).single();
 		assertThat(db).as("tests must use a *_test database").endsWith("_test");
 
-		for (String table : new String[] { "PasswordReset", "RequestPhoto", "RequestRoom", "Request", "Product", "Client" }) {
+		for (String table : new String[] { "Payment", "Invoice", "WorkOrder", "QuoteItem", "Quote", "PasswordReset",
+				"RequestPhoto", "RequestRoom", "Request", "Product", "Client" }) {
 			jdbc.sql("DELETE FROM " + table).update();
 		}
 		limiter.clear();
+		mail.clear();
 	}
 
 	/** Inserts an account directly (skipping registration) and returns its id. */

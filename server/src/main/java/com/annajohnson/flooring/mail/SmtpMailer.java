@@ -15,34 +15,31 @@ import org.springframework.stereotype.Component;
 import jakarta.annotation.PreDestroy;
 
 /**
- * Sends reset emails over SMTP, configured with SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD and
- * MAIL_FROM (see .env.example); any SMTP provider works (Amazon SES, Resend, SendGrid, Gmail...).
- * Without SMTP_HOST, nothing is sent and the link is written to the server log instead, so the flow
- * can be tried in development.
+ * Sends emails over SMTP, configured with SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD and MAIL_FROM (see
+ * .env.example); any SMTP provider works (Amazon SES, Resend, SendGrid, Gmail...). Without SMTP_HOST, nothing is
+ * sent and each email is written to the server log instead, so every flow (password resets included) can be tried
+ * in development.
  */
 @Component
-public class SmtpPasswordResetMailer implements PasswordResetMailer {
+public class SmtpMailer implements Mailer {
 
-	private static final Logger log = LoggerFactory.getLogger(SmtpPasswordResetMailer.class);
+	private static final Logger log = LoggerFactory.getLogger(SmtpMailer.class);
 
 	private final JavaMailSenderImpl sender; // null when SMTP isn't set up
 	private final String from;
-	private final String businessPhone;
 	private final ExecutorService background = Executors.newSingleThreadExecutor(r -> {
-		Thread thread = new Thread(r, "password-reset-mail");
+		Thread thread = new Thread(r, "mail");
 		thread.setDaemon(true);
 		return thread;
 	});
 
-	public SmtpPasswordResetMailer(@Value("${app.mail.smtp-host:}") String host,
-			@Value("${app.mail.smtp-port:587}") int port, @Value("${app.mail.smtp-username:}") String username,
-			@Value("${app.mail.smtp-password:}") String password, @Value("${app.mail.from:}") String from,
-			@Value("${app.business-phone:(313) 555-0142}") String businessPhone) {
+	public SmtpMailer(@Value("${app.mail.smtp-host:}") String host, @Value("${app.mail.smtp-port:587}") int port,
+			@Value("${app.mail.smtp-username:}") String username, @Value("${app.mail.smtp-password:}") String password,
+			@Value("${app.mail.from:}") String from) {
 		this.from = from.isBlank() ? username : from;
-		this.businessPhone = businessPhone;
 		if (host.isBlank()) {
 			this.sender = null;
-			log.info("SMTP isn't set up (SMTP_HOST is empty): password reset links will be written to this log.");
+			log.info("SMTP isn't set up (SMTP_HOST is empty): emails will be written to this log instead.");
 			return;
 		}
 		JavaMailSenderImpl smtp = new JavaMailSenderImpl();
@@ -66,34 +63,22 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
 	}
 
 	@Override
-	public void send(String email, String firstName, String link) {
+	public void send(String to, String subject, String text) {
 		if (sender == null) {
-			log.warn("Password reset link for {} (SMTP isn't set up, so it wasn't emailed): {}", email, link);
+			log.warn("Email to {} (SMTP isn't set up, so it wasn't sent): {}\n{}", to, subject, text);
 			return;
 		}
 		SimpleMailMessage message = new SimpleMailMessage();
 		message.setFrom(from);
-		message.setTo(email);
-		message.setSubject("Reset your Anna Flooring password");
-		message.setText("""
-				Hi %s,
-
-				We received a request to reset the password for your Anna Flooring account. To choose a new
-				password, open this link within 30 minutes:
-
-				%s
-
-				If you didn't ask for this, you can ignore this email; your password won't change.
-
-				Anna Flooring
-				%s
-				""".formatted(firstName, link, businessPhone));
+		message.setTo(to);
+		message.setSubject(subject);
+		message.setText(text);
 		background.execute(() -> {
 			try {
 				sender.send(message);
 			}
 			catch (MailException ex) {
-				log.error("Could not send the password reset email to {}", email, ex);
+				log.error("Could not send the email \"{}\" to {}", subject, to, ex);
 			}
 		});
 	}

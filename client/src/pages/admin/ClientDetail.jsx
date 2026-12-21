@@ -2,10 +2,8 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import api from '../../api/client'
 import { darkButton, formatDate, fullName, plainButton, redButton, statusBadge } from './clientHelpers'
-import { requestStatus } from '../../requestHelpers'
-
-// Filled in once the quotes, orders and bills tables exist. Requests are shown above them.
-const historySections = ['Quotes', 'Orders', 'Bills']
+import ClientEditForm from '../../components/admin/ClientEditForm'
+import { errorMessage, requestStatus } from '../../requestHelpers'
 
 function Detail({ label, children }) {
   return (
@@ -23,6 +21,8 @@ function ClientDetail() {
   const [requests, setRequests] = useState([])
   const [notFound, setNotFound] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [editing, setEditing] = useState(false)
 
   useEffect(() => {
     api
@@ -44,6 +44,18 @@ function ClientDetail() {
       setClient((prev) => ({ ...prev, status }))
     } catch {
       setError('Could not update this client. Please try again.')
+    }
+  }
+
+  // Anna never sees or sets passwords: the client gets an email to choose a new one.
+  async function sendResetLink() {
+    setError('')
+    setNotice('')
+    try {
+      const { data } = await api.post(`/admin/clients/${client.id}/password-reset`)
+      setNotice(data.message)
+    } catch (err) {
+      setError(errorMessage(err, 'Could not send the reset link.'))
     }
   }
 
@@ -135,9 +147,39 @@ function ClientDetail() {
           {error}
         </p>
       )}
+      {notice && (
+        <p role="status" className="mt-4 rounded-md border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
+          {notice}
+        </p>
+      )}
 
       <section className="mt-8 rounded-lg border border-line bg-cream p-6">
-        <h2 className="font-serif text-2xl font-medium">Contact</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-serif text-2xl font-medium">Contact</h2>
+          {!editing && (
+            <div className="flex gap-2">
+              {client.status !== 'disabled' && (
+                <button type="button" className={plainButton} onClick={sendResetLink}>
+                  Send password reset link
+                </button>
+              )}
+              <button type="button" className={plainButton} onClick={() => setEditing(true)}>
+                Edit details
+              </button>
+            </div>
+          )}
+        </div>
+        {editing ? (
+          <ClientEditForm
+            client={client}
+            onSaved={(updated) => {
+              setClient(updated)
+              setEditing(false)
+              setNotice('Contact details saved.')
+            }}
+            onCancel={() => setEditing(false)}
+          />
+        ) : (
         <dl className="mt-4 grid gap-5 sm:grid-cols-2">
           <Detail label="Email">{client.email}</Detail>
           <Detail label="Phone">{client.phone}</Detail>
@@ -150,12 +192,13 @@ function ClientDetail() {
           </Detail>
           <Detail label="Registered">{formatDate(client.createdAt)}</Detail>
         </dl>
+        )}
       </section>
 
       <section className="mt-8">
         <h2 className="font-serif text-2xl font-medium">History</h2>
-        <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          {/* Requests: every quote request this client has sent, newest first. */}
+        <div className="mt-4">
+          {/* Every quote request this client has sent, newest first; each opens its quotes, order and invoice. */}
           <div className="rounded-lg border border-line bg-cream p-6">
             <h3 className="font-medium">Requests {requests.length > 0 && `(${requests.length})`}</h3>
             {requests.length === 0 ? (
@@ -167,7 +210,7 @@ function ClientDetail() {
                   return (
                     <li key={request.id} className="py-2.5">
                       <div className="flex items-center justify-between gap-3">
-                        <Link to="/admin/quotes" className="hover:text-copper hover:underline">
+                        <Link to={`/admin/requests/${request.id}`} className="hover:text-copper hover:underline">
                           R-{request.id}
                         </Link>
                         <span className={`rounded-full px-2.5 py-0.5 text-xs ${status.className}`}>{status.label}</span>
@@ -181,12 +224,6 @@ function ClientDetail() {
               </ul>
             )}
           </div>
-          {historySections.map((title) => (
-            <div key={title} className="rounded-lg border border-line bg-cream p-6">
-              <h3 className="font-medium">{title}</h3>
-              <p className="mt-1 text-sm text-muted">No {title.toLowerCase()} yet.</p>
-            </div>
-          ))}
         </div>
       </section>
     </>

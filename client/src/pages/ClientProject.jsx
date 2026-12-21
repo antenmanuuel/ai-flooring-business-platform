@@ -1,14 +1,50 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, Navigate, useLocation, useParams } from 'react-router'
 import api from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import RequestRoomsTable from '../components/RequestRoomsTable'
 import SiteHeader from '../components/SiteHeader'
-import { clientRequestStatus, formatDate, formatDay, money } from '../requestHelpers'
+import EditDetailsForm from '../components/project/EditDetailsForm'
+import QuoteAnswer from '../components/project/QuoteAnswer'
+import QuoteView from '../components/project/QuoteView'
+import StatusBadge from '../components/project/StatusBadge'
+import {
+  clientRequestStatus,
+  errorMessage,
+  formatDate,
+  formatDay,
+  invoiceStatus,
+  money,
+  orderStatus,
+  paymentMethodLabel,
+} from '../requestHelpers'
 
-// What happens next, shown under the request while it's waiting.
-const nextStep = {
-  pending: 'Anna is reviewing your request. She will send you an itemized quote, and it will show up here.',
+const CANCELABLE = ['pending', 'quoted', 'countered']
+
+// What happens next, at the top of the page.
+function nextStep({ request, order }) {
+  switch (request.status) {
+    case 'pending':
+      return 'Anna is reviewing your request. She will send you an itemized quote, and it will show up here.'
+    case 'quoted':
+      return 'Your quote is ready. Look it over below, then accept it, ask for changes, or decline.'
+    case 'countered':
+      return 'You asked for changes. Anna will send you a revised quote.'
+    case 'accepted':
+      if (order?.installDate && order.status === 'scheduled') {
+        return `Your installation is scheduled for ${formatDay(order.installDate)}.`
+      }
+      if (order?.status === 'completed') return 'Your floor is installed. Thank you for choosing Anna Flooring!'
+      return 'Thanks for accepting! Anna will schedule your installation and email you the date.'
+    case 'rejected':
+      return request.declineReason
+        ? `Anna isn't able to take on this request: “${request.declineReason}”`
+        : 'This request was declined.'
+    case 'canceled':
+      return 'You canceled this request.'
+    default:
+      return null
+  }
 }
 
 // Only logged-in clients can open a project. Anna is sent to her dashboard.
@@ -23,21 +59,51 @@ function ClientProject() {
   return <ProjectDetails />
 }
 
-// One of the client's quote requests (GET /api/client/requests/:id).
+// One of the client's projects (GET /api/client/requests/:id): the request, Anna's quotes, the order and the invoice.
 function ProjectDetails() {
   const { id } = useParams()
-  const [request, setRequest] = useState(null)
+  const [project, setProject] = useState(null)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [editing, setEditing] = useState(false)
 
+  const load = useCallback(
+    () =>
+      api
+        .get(`/client/requests/${id}`)
+        .then(({ data }) => setProject(data))
+        .catch((err) =>
+          setError(err.response?.status === 404 ? 'Project not found.' : 'Could not load this project. Please refresh the page.'),
+        ),
+    [id],
+  )
   useEffect(() => {
-    api
-      .get(`/client/requests/${id}`)
-      .then(({ data }) => setRequest(data.request))
-      .catch((err) =>
-        setError(err.response?.status === 404 ? 'Project not found.' : 'Could not load this project. Please refresh the page.'),
-      )
-  }, [id])
+    load()
+  }, [load])
 
+  async function cancel() {
+    if (!window.confirm('Cancel this request? Anna will be told.')) return
+    try {
+      await api.post(`/client/requests/${id}/cancel`)
+      setNotice('Your request has been canceled.')
+      load()
+    } catch (err) {
+      setError(errorMessage(err, 'Could not cancel the request.'))
+    }
+  }
+
+  const answered = (action) => {
+    const messages = {
+      accept: 'Thank you! Anna has been told, and she will schedule your installation.',
+      counter: 'Sent. Anna will look at your changes and send a revised quote.',
+      decline: 'You declined the quote. Anna has been told.',
+    }
+    setNotice(messages[action])
+    load()
+  }
+
+  const request = project?.request
+  const [current, ...earlier] = project?.quotes ?? []
   const status = request && clientRequestStatus[request.status]
 
   return (
@@ -67,32 +133,103 @@ function ProjectDetails() {
               R-{request.id} · {request.totalArea.toLocaleString('en-US')} sq ft · Sent {formatDate(request.createdAt)}
             </p>
 
-            {nextStep[request.status] && (
-              <p className="mt-6 rounded-lg border border-line bg-white/60 px-5 py-4">{nextStep[request.status]}</p>
+            {notice && (
+              <p role="status" className="mt-6 rounded-lg border border-green-200 bg-green-50 px-5 py-4 text-green-900">
+                {notice}
+              </p>
+            )}
+            {!notice && nextStep(project) && (
+              <p className="mt-6 rounded-lg border border-line bg-white/60 px-5 py-4">{nextStep(project)}</p>
             )}
 
-            <h2 className="mt-10 font-serif text-2xl font-medium">Project details</h2>
-            <dl className="mt-4 grid gap-x-6 gap-y-4 text-sm sm:grid-cols-3">
-              <div>
-                <dt className="text-muted">Service address</dt>
-                <dd className="mt-1">{request.serviceAddress}</dd>
+            {current && (
+              <section className="mt-10">
+                <h2 className="font-serif text-2xl font-medium">Your quote</h2>
+                <div className="mt-4">
+                  <QuoteView quote={current} client />
+                </div>
+                {current.status === 'sent' && request.status === 'quoted' && (
+                  <QuoteAnswer requestId={request.id} quote={current} onAnswered={answered} />
+                )}
+                {earlier.length > 0 && (
+                  <details className="mt-4">
+                    <summary className="cursor-pointer text-sm text-muted hover:text-copper">
+                      Earlier quotes ({earlier.length})
+                    </summary>
+                    <div className="mt-3 space-y-3">
+                      {earlier.map((quote) => (
+                        <QuoteView key={quote.id} quote={quote} client />
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </section>
+            )}
+
+            {project.order && (
+              <section className="mt-10">
+                <h2 className="font-serif text-2xl font-medium">Installation</h2>
+                <div className="mt-4 flex flex-wrap items-center gap-4 rounded-lg border border-line bg-white/60 px-5 py-4">
+                  <StatusBadge status={orderStatus[project.order.status]} client />
+                  <span>
+                    {project.order.installDate
+                      ? `${formatDay(project.order.installDate)}`
+                      : 'Anna will email you the date.'}
+                  </span>
+                </div>
+              </section>
+            )}
+
+            {project.invoice && <InvoiceSection invoice={project.invoice} />}
+
+            <div className="mt-10 flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-serif text-2xl font-medium">Project details</h2>
+              <div className="flex gap-2">
+                {request.status === 'pending' && !editing && (
+                  <button type="button" onClick={() => setEditing(true)} className="rounded-md border border-line bg-white px-3.5 py-2 text-sm hover:border-ink/30">
+                    Edit details
+                  </button>
+                )}
+                {CANCELABLE.includes(request.status) && (
+                  <button type="button" onClick={cancel} className="rounded-md border border-red-300 bg-white px-3.5 py-2 text-sm text-red-700 hover:border-red-500">
+                    Cancel request
+                  </button>
+                )}
               </div>
-              <div>
-                <dt className="text-muted">Preferred installation</dt>
-                <dd className="mt-1">{request.preferredDate ? formatDay(request.preferredDate) : 'Flexible'}</dd>
-              </div>
-              <div>
-                <dt className="text-muted">Budget</dt>
-                <dd className="mt-1">{request.budget !== null ? money.format(request.budget) : 'Not given'}</dd>
-              </div>
-            </dl>
+            </div>
+            {editing ? (
+              <EditDetailsForm
+                request={request}
+                onSaved={() => {
+                  setEditing(false)
+                  setNotice('Your changes are saved.')
+                  load()
+                }}
+                onCancel={() => setEditing(false)}
+              />
+            ) : (
+              <dl className="mt-4 grid gap-x-6 gap-y-4 text-sm sm:grid-cols-3">
+                <div>
+                  <dt className="text-muted">Service address</dt>
+                  <dd className="mt-1">{request.serviceAddress}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Preferred installation</dt>
+                  <dd className="mt-1">{request.preferredDate ? formatDay(request.preferredDate) : 'Flexible'}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Budget</dt>
+                  <dd className="mt-1">{request.budget !== null ? money.format(request.budget) : 'Not given'}</dd>
+                </div>
+              </dl>
+            )}
 
             <h2 className="mt-10 font-serif text-2xl font-medium">Rooms &amp; flooring</h2>
             <div className="mt-4">
               <RequestRoomsTable rooms={request.rooms} totalArea={request.totalArea} />
             </div>
 
-            {request.notes && (
+            {request.notes && !editing && (
               <>
                 <h2 className="mt-10 font-serif text-2xl font-medium">Notes for Anna</h2>
                 <p className="mt-3">“{request.notes}”</p>
@@ -119,6 +256,51 @@ function ProjectDetails() {
         )}
       </main>
     </div>
+  )
+}
+
+// The invoice: amount, what's paid and owed, the due date, and each payment Anna recorded.
+function InvoiceSection({ invoice }) {
+  return (
+    <section className="mt-10">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="font-serif text-2xl font-medium">Invoice INV-{invoice.id}</h2>
+        <StatusBadge status={invoiceStatus[invoice.status]} />
+      </div>
+      <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-4">
+        <div>
+          <dt className="text-muted">Amount</dt>
+          <dd className="mt-1 font-serif text-xl">{money.format(invoice.amount)}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">Paid</dt>
+          <dd className="mt-1 font-serif text-xl">{money.format(invoice.paid)}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">Left to pay</dt>
+          <dd className="mt-1 font-serif text-xl">{money.format(invoice.balance)}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">Due</dt>
+          <dd className="mt-1">
+            {invoice.dueDate ? formatDay(invoice.dueDate) : 'On completion'}
+            {invoice.overdue && <span className="ml-2 text-xs font-medium text-red-700">Overdue</span>}
+          </dd>
+        </div>
+      </dl>
+      {invoice.payments.length > 0 && (
+        <ul className="mt-4 divide-y divide-line rounded-lg border border-line bg-white/60 text-sm">
+          {invoice.payments.map((p) => (
+            <li key={p.id} className="flex justify-between px-4 py-2">
+              <span>
+                {formatDay(p.paidOn)} · {paymentMethodLabel[p.method]}
+              </span>
+              <span>{money.format(p.amount)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }
 

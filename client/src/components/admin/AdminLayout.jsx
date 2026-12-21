@@ -56,7 +56,8 @@ function AdminLayout() {
         </div>
       </aside>
 
-      <main className="min-w-0 flex-1 bg-[#faf6ef] px-4 py-8 sm:px-8 md:px-12 md:py-10">
+      {/* Extra bottom padding so the floating Assistant button never covers the end of a page. */}
+      <main className="min-w-0 flex-1 bg-[#faf6ef] px-4 pt-8 pb-28 sm:px-8 md:px-12 md:pt-10">
         <Outlet />
       </main>
 

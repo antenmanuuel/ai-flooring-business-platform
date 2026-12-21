@@ -3,8 +3,6 @@ import { Link } from 'react-router'
 import api from '../../api/client'
 import { fullName } from './clientHelpers'
 
-const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
-
 function Overview() {
   // Everything on this page comes from the database (GET /api/admin/overview).
   const [overview, setOverview] = useState(null)
@@ -30,7 +28,8 @@ function Overview() {
     { label: 'New requests', value: stats?.newRequests },
     { label: 'Open quotes', value: stats?.openQuotes },
     { label: 'Active orders', value: stats?.activeOrders },
-    { label: 'Unpaid bills', value: stats && money.format(stats.unpaidBills) },
+    // A count, like the others: invoices with money still owed (the amounts are on the Bills page).
+    { label: 'Unpaid bills', value: stats?.unpaidBills },
   ]
 
   const attention = [

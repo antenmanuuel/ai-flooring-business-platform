@@ -7,7 +7,10 @@ import Clients from './pages/admin/Clients'
 import Products from './pages/admin/Products'
 import Quotes from './pages/admin/Quotes'
 import Requests from './pages/admin/Requests'
-import ComingSoon from './pages/admin/ComingSoon'
+import Bills from './pages/admin/Bills'
+import InvoiceDetail from './pages/admin/InvoiceDetail'
+import Orders from './pages/admin/Orders'
+import Reports from './pages/admin/Reports'
 import RequestDetail from './pages/admin/RequestDetail'
 import ClientAccount from './pages/ClientAccount'
 import ClientDashboard from './pages/ClientDashboard'
@@ -20,8 +23,6 @@ import NotFound from './pages/NotFound'
 import Register from './pages/Register'
 import RequestQuote from './pages/RequestQuote'
 import ResetPassword from './pages/ResetPassword'
-
-const adminSections = ['Orders', 'Bills', 'Reports']
 
 // Pages without the website chat: the login, sign-up and password reset forms, and Anna's dashboard
 // (which has its own).
@@ -53,9 +54,10 @@ function App() {
           <Route path="requests/:id" element={<RequestDetail />} />
           <Route path="quotes" element={<Quotes />} />
           <Route path="clients/:id" element={<ClientDetail />} />
-          {adminSections.map((title) => (
-            <Route key={title} path={title.toLowerCase()} element={<ComingSoon title={title} />} />
-          ))}
+          <Route path="orders" element={<Orders />} />
+          <Route path="bills" element={<Bills />} />
+          <Route path="bills/:id" element={<InvoiceDetail />} />
+          <Route path="reports" element={<Reports />} />
         </Route>
         <Route path="*" element={<NotFound />} />
       </Routes>

@@ -8,6 +8,7 @@ import Products from './pages/admin/Products'
 import Quotes from './pages/admin/Quotes'
 import Requests from './pages/admin/Requests'
 import ComingSoon from './pages/admin/ComingSoon'
+import RequestDetail from './pages/admin/RequestDetail'
 import ClientAccount from './pages/ClientAccount'
 import ClientDashboard from './pages/ClientDashboard'
 import ClientProject from './pages/ClientProject'
@@ -49,6 +50,7 @@ function App() {
           <Route path="clients" element={<Clients />} />
           <Route path="products" element={<Products />} />
           <Route path="requests" element={<Requests />} />
+          <Route path="requests/:id" element={<RequestDetail />} />
           <Route path="quotes" element={<Quotes />} />
           <Route path="clients/:id" element={<ClientDetail />} />
           {adminSections.map((title) => (

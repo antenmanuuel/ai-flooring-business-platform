@@ -77,7 +77,7 @@ function Requests() {
               return (
                 <tr key={request.id} className="border-b border-line align-top last:border-b-0">
                   <td className="px-4 py-4">
-                    <Link to="/admin/quotes" className="underline-offset-4 hover:text-copper hover:underline">
+                    <Link to={`/admin/requests/${request.id}`} className="underline-offset-4 hover:text-copper hover:underline">
                       R-{request.id}
                     </Link>
                     <p className="text-sm whitespace-nowrap text-muted">{formatDate(request.createdAt)}</p>

@@ -81,3 +81,23 @@ export async function logOut(page) {
   await page.getByRole('button', { name: 'Log out' }).click()
   await expect(page.getByRole('link', { name: 'Log in' })).toBeVisible()
 }
+
+// Sends a quote request for one 100 sq ft room as the client, through the API. Returns the request number.
+export async function createRequest(baseURL, client, productName, roomName = 'Basement') {
+  const api = await apiSession(baseURL, client.email, client.password)
+  const products = await (await api.get('/api/products')).json()
+  const product = products.find((p) => p.name === productName)
+  const data = { address: '1 Main St, Detroit, MI 48201', rooms: [{ name: roomName, productId: product.productId, area: '100', removeExisting: true, currentFlooring: 'Carpet' }] }
+  const res = await api.post('/api/client/requests', { multipart: { data: JSON.stringify(data) } })
+  expect(res.status()).toBe(201)
+  const { id } = await res.json()
+  await api.dispose()
+  return id
+}
+
+// Logs in and waits until the login has gone through (the site leaves /login), so the next page.goto is made
+// with the new session. Use logIn for logins that are expected to fail.
+export async function logInAs(page, email, password) {
+  await logIn(page, email, password)
+  await expect(page).not.toHaveURL(/\/login$/)
+}

@@ -17,12 +17,25 @@ When you're logged in, open your account page from the dashboard and enter your 
 Your dashboard lists every quote request you've sent, each with a number like R-1002 and its status:
 - **Under review**: Anna is preparing your quote.
 - **Quote ready**: your itemized quote is ready to view.
-- **Waiting for Anna**: you've replied to the quote and Anna is looking at it.
+- **Waiting for Anna**: you asked for changes and Anna is preparing a revised quote.
 - **Accepted**, **Declined** or **Canceled**: the request is closed.
-Open a project to see its address, rooms, measurements, photos and quote.
+Open a project to see its address, rooms, measurements, photos, quote, installation date and invoice.
+
+## Changing or canceling a request
+While a request is still under review, you can change its address, preferred date, budget and notes from its project page with "Edit details". You can cancel a request with "Cancel request" any time before you accept a quote; Anna is told. Once a quote is accepted, call (313) 555-0142 for any changes.
+
+## Your quote
+When Anna sends your quote you get an email, and the project page shows every line: materials, installation, removal of old flooring, and tax. You can:
+- **Accept quote** to go ahead. Anna then schedules your installation.
+- **Ask for changes** and tell Anna what you'd like different. She'll send a revised quote, which replaces the old one.
+- **Decline** if you don't want to go ahead.
+A quote may show a "valid until" date; after that it can't be accepted, so ask Anna for a new one.
+
+## Installation and invoice
+After you accept, Anna schedules the installation and you get an email with the date, which also shows on the project page. When she bills the project you get an email with the invoice. The project page shows the invoice amount, each payment you've made, and what's left to pay. Payments are made directly with Anna (cash, check, card or bank transfer), not on the website.
 
 ## Photos you send
 You can add up to 5 photos to a quote request (JPG, PNG or WebP, up to 5 MB each). They're private: only you and Anna can see them.
 
 ## The assistant
-The chat answers questions from Anna Flooring's guides and catalog, and when you're logged in it also knows the status of your own requests. It can't change anything: to edit or cancel a request, or for anything it can't answer, call (313) 555-0142.
+The chat answers questions from Anna Flooring's guides and catalog, and when you're logged in it also knows the status of your own requests. It can't change anything for you: use the buttons on your project page, or call (313) 555-0142 for anything it can't answer.

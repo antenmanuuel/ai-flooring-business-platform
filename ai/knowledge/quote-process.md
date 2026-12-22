@@ -11,4 +11,4 @@ For every room, give it a name (for example Kitchen or Basement), choose a floor
 While you fill in the form, it shows a materials estimate based on the catalog price and the area. It covers materials only, before labor, removal of old flooring, extra material for waste and cuts, and any other charges. Products sold per piece or per roll are priced in the quote instead.
 
 ## What happens next
-Each request gets a number such as R-1002. Anna reviews it and sends an itemized quote, which appears on your dashboard. Your project's page shows its status, from "Under review" to "Quote ready". If anything is unclear, she may contact you by phone or email.
+Each request gets a number such as R-1002. Anna reviews it and sends an itemized quote; you get an email, and it appears on your project page. From there you can accept it, ask for changes, or decline. If you ask for changes, Anna sends a revised quote. Once you accept, Anna schedules your installation and emails you the date. If anything is unclear, she may contact you by phone or email.

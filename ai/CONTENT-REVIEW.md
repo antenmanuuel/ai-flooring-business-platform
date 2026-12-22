@@ -17,7 +17,6 @@ update `evals/cases.json` if an answer should now be different.
 | `faq.md` | Service area: "across Metro Detroit"; outside it, call to check | ☐ |
 | `faq.md` | Installs hardwood, engineered wood, vinyl plank, porcelain and ceramic tile, laminate and carpet | ☐ |
 | `faq.md`, `quote-process.md` | Quotes include labor, removal of old flooring if needed, and extra material for waste and cuts | ☐ |
-| `faq.md` | To change or cancel a request, call (the website has no button for it) | ☐ |
 | `quote-process.md` | "She may contact you by phone or email" if something is unclear | ☐ |
 | `installation-process.md` | Help moving large furniture if asked ahead of time | ☐ |
 | `installation-process.md` | Old flooring is "hauled away" when removal is requested | ☐ |

@@ -32,16 +32,20 @@ class AdminDataSource:
             base_url=self.base_url, cookies={"token": token}, timeout=10, transport=self.transport
         ) as client:
             # Only the newest requests: the list grows every week, and older ones don't fit in a prompt anyway.
-            overview, requests, clients, products = await asyncio.gather(
+            overview, requests, clients, products, orders, invoices = await asyncio.gather(
                 self._get(client, "/overview"),
                 self._get(client, "/requests", params={"limit": MAX_REQUESTS}),
                 self._get(client, "/clients"),
                 self._get(client, "/products"),
+                self._get(client, "/orders"),
+                self._get(client, "/invoices"),
             )
         return "\n\n".join(
             [
                 format_overview(overview),
                 format_requests(requests["requests"]),
+                format_orders(orders["orders"]),
+                format_invoices(invoices["invoices"]),
                 format_clients(clients["clients"]),
                 format_products(products),
             ]
@@ -76,8 +80,47 @@ def format_overview(o: dict) -> str:
     return (
         "OVERVIEW\n"
         f"New requests waiting for a first quote: {stats.get('newRequests', 0)} ({new})\n"
+        f"Quotes waiting for the client's answer: {stats.get('openQuotes', 0)}\n"
+        f"Orders not yet completed: {stats.get('activeOrders', 0)}\n"
+        f"Invoices with money still owed: {stats.get('unpaidBills', 0)}\n"
         f"Sign-ups waiting for approval: {signups}"
     )
+
+
+MAX_ORDERS = 40
+
+
+def format_orders(orders: list[dict]) -> str:
+    """Open orders first (as the API sorts them), soonest installation first."""
+    if not orders:
+        return "ORDERS\n(none yet: an order is created when a client accepts a quote)"
+    lines = [f"ORDERS (open ones first, {min(len(orders), MAX_ORDERS)} of {len(orders)})"]
+    for o in orders[:MAX_ORDERS]:
+        invoice = f" | invoice INV-{o['invoiceId']}" if o.get("invoiceId") else " | not invoiced"
+        lines.append(
+            f"- O-{o['id']} for R-{o['requestId']} | {o['status']} | "
+            f"installation {o.get('installDate') or 'not scheduled'} | {o.get('clientName')} | "
+            f"{o.get('serviceAddress')} | {_money(o.get('total'))}{invoice}"
+        )
+        if o.get("notes"):
+            lines.append(f'    your notes: "{o["notes"]}"')
+    return "\n".join(lines)
+
+
+def format_invoices(invoices: list[dict]) -> str:
+    """Invoices with money still owed (paid and void ones are left out)."""
+    owed = [i for i in invoices if i["status"] in ("unpaid", "partial")]
+    if not owed:
+        return "INVOICES WITH MONEY OWED\n(none)"
+    total = sum(float(i["balance"]) for i in owed)
+    lines = [f"INVOICES WITH MONEY OWED ({len(owed)}, {_money(total)} in total)"]
+    for i in owed:
+        due = f" | due {i['dueDate']}" if i.get("dueDate") else ""
+        lines.append(
+            f"- INV-{i['id']} for R-{i['requestId']} | {i.get('clientName')} | {_money(i['amount'])}, "
+            f"paid {_money(i['paid'])}, owed {_money(i['balance'])}{due}{' | OVERDUE' if i.get('overdue') else ''}"
+        )
+    return "\n".join(lines)
 
 
 def format_requests(requests: list[dict]) -> str:

@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_api import parse_sse
 
-from app.client_data import ClientAccessError, ClientDataSource
+from app.client_data import ClientAccessError, ClientDataSource, format_client_requests
 from app.main import create_app
 from app.rag import Assistant, ClientAssistant
 
@@ -82,6 +82,43 @@ def test_snapshot_lists_the_clients_own_requests(source):
     assert "preferred date 2027-01-15 | budget $4,500.00 | total 312.0 sq ft | photos 1" in text
     assert "room Living room: Natural White Oak ($7.50/sq ft), 18.0 x 14.0 ft, 252.0 sq ft" in text
     assert 'notes: "Please match the hallway trim."' in text
+
+
+def test_quote_installation_and_invoice_are_included():
+    project = {
+        "request": {**REQUEST, "status": "accepted"},
+        "quotes": [
+            {
+                "version": 2,
+                "status": "accepted",
+                "validUntil": None,
+                "total": 1144.80,
+                "subtotal": 1080.00,
+                "tax": 64.80,
+                "taxRate": 6,
+                "message": "Thanks!",
+                "items": [
+                    {"description": "Installation", "quantity": 6, "unit": "hour", "unitPrice": 55, "amount": 330}
+                ],
+            },
+            {"version": 1, "status": "replaced"},
+        ],
+        "order": {"id": 3001, "status": "scheduled", "installDate": "2026-12-15"},
+        "invoice": {
+            "id": 5001,
+            "amount": 1144.80,
+            "paid": 500,
+            "balance": 644.80,
+            "dueDate": "2026-12-31",
+            "overdue": True,
+        },
+    }
+    text = format_client_requests([project])
+    assert "quote v2 (accepted): total $1,144.80 = subtotal $1,080.00 + tax $64.80 (6%)" in text
+    assert "Installation: 6 hour x $55.00 = $330.00" in text
+    assert "(1 earlier version(s))" in text
+    assert "installation (order O-3001): scheduled for 2026-12-15" in text
+    assert "invoice INV-5001: $1,144.80, paid $500.00, left to pay $644.80, due 2026-12-31 (overdue)" in text
 
 
 def test_snapshot_for_a_client_without_requests(source):

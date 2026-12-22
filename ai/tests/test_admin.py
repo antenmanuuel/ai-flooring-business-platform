@@ -102,6 +102,47 @@ SPRING = {
             "imageUrl": None,
         },
     ],
+    "/api/admin/orders": {
+        "orders": [
+            {
+                "id": 3001,
+                "requestId": 1001,
+                "status": "scheduled",
+                "installDate": "2026-12-15",
+                "notes": "Bring the oak trim",
+                "total": 5342.40,
+                "clientName": "John Doe",
+                "serviceAddress": "4521 Woodward Ave",
+                "invoiceId": 5001,
+            }
+        ]
+    },
+    "/api/admin/invoices": {
+        "invoices": [
+            {
+                "id": 5001,
+                "requestId": 1001,
+                "clientName": "John Doe",
+                "amount": 5342.40,
+                "paid": 500.00,
+                "balance": 4842.40,
+                "status": "partial",
+                "dueDate": "2026-12-31",
+                "overdue": False,
+            },
+            {
+                "id": 5000,
+                "requestId": 1000,
+                "clientName": "Jane Smith",
+                "amount": 900.00,
+                "paid": 900.00,
+                "balance": 0,
+                "status": "paid",
+                "dueDate": None,
+                "overdue": False,
+            },
+        ]
+    },
 }
 
 
@@ -138,6 +179,12 @@ def test_snapshot_summarizes_the_live_data(source):
     text = asyncio.run(source.snapshot(ADMIN_TOKEN))
     assert "New requests waiting for a first quote: 1 (R-1002 from John Doe)" in text
     assert "Sign-ups waiting for approval: Jane Smith (C7)" in text
+    assert "O-3001 for R-1001 | scheduled | installation 2026-12-15 | John Doe" in text
+    assert 'your notes: "Bring the oak trim"' in text
+    # Only invoices with money owed, with the total.
+    assert "INVOICES WITH MONEY OWED (1, $4,842.40 in total)" in text
+    assert "INV-5001 for R-1001 | John Doe | $5,342.40, paid $500.00, owed $4,842.40 | due 2026-12-31" in text
+    assert "INV-5000" not in text
     assert "R-1002 | status pending | sent 2026-11-21 | client John Doe (C5, john@demo.com, (313) 555-0187)" in text
     assert "budget $4,500.00 | total 312.0 sq ft | photos 1" in text
     assert (

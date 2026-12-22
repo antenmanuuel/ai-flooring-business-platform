@@ -48,7 +48,7 @@
   {"id": "web-status", "type": "website", "question": "What does Quote ready mean on my dashboard?",
    "expect": ["guide:using-the-website.md", "guide:quote-process.md"], "facts": ["the itemized quote is ready to view"]},
   {"id": "web-cancel", "type": "website", "question": "How do I cancel my request?",
-   "expect": ["guide:faq.md", "guide:using-the-website.md"], "facts": ["call (313) 555-0142"]},
+   "expect": ["guide:faq.md", "guide:using-the-website.md"], "facts": ["use Cancel request on the project page, any time before accepting a quote", "after accepting, call (313) 555-0142"]},
   {"id": "follow-up", "type": "guide", "question": "What about for a bathroom?",
    "history": [{"role": "user", "content": "What flooring is best for a basement?"}, {"role": "assistant", "content": "Vinyl plank or tile are the safest choices."}],
    "expect": ["guide:choosing-flooring.md"], "facts": ["waterproof flooring: tile or vinyl plank", "avoid solid hardwood and carpet"]},

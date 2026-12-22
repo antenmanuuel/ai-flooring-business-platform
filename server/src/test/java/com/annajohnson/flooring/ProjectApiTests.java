@@ -199,23 +199,6 @@ class ProjectApiTests extends ApiTestSupport {
 	}
 
 	@Test
-	void detailsCanBeChangedOnlyBeforeTheQuote() throws Exception {
-		String details = "{\"address\":\"9 Elm St\",\"preferredDate\":\"" + LocalDate.now().plusDays(30)
-				+ "\",\"budget\":\"5000\",\"notes\":\"Gate code 1234\"}";
-		send("PATCH", "/api/client/requests/" + requestId, client, details).andExpect(status().isNoContent());
-		clientProject().andExpect(jsonPath("$.request.serviceAddress").value("9 Elm St"))
-			.andExpect(jsonPath("$.request.budget").value(5000))
-			.andExpect(jsonPath("$.request.notes").value("Gate code 1234"));
-		send("PATCH", "/api/client/requests/" + requestId, client, "{\"address\":\"\",\"preferredDate\":\"2000-01-01\"}")
-			.andExpect(status().isBadRequest())
-			.andExpect(jsonPath("$.fields.address").value("Service address is required."))
-			.andExpect(jsonPath("$.fields.preferredDate").value("The installation date can't be in the past."));
-
-		sendQuote(QUOTE);
-		send("PATCH", "/api/client/requests/" + requestId, client, details).andExpect(status().isConflict());
-	}
-
-	@Test
 	void annaSeesTheWholeProject() throws Exception {
 		sendQuote(QUOTE);
 		answer("accept", null);

@@ -2,6 +2,7 @@ package com.annajohnson.flooring.project;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -14,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.annajohnson.flooring.BusinessTime;
 import com.annajohnson.flooring.client.ClientRepository;
 import com.annajohnson.flooring.mail.Emails;
+import com.annajohnson.flooring.request.NewRequest;
 import com.annajohnson.flooring.request.RequestRepository;
 import com.annajohnson.flooring.request.RequestState;
 import com.annajohnson.flooring.web.ApiException;
@@ -225,15 +227,22 @@ public class ProjectWorkflow {
 		notifyAdmins(admin -> emails.requestCanceled(admin, request.clientName(), requestId));
 	}
 
-	/** The client changes a request's details, which they can until Anna sends a quote. */
+	/**
+	 * The client changes their request (details, rooms and photos), which they can until Anna sends a quote.
+	 * {@code keptPhotos} must be photos already on the request. Returns the removed photos' URLs, to delete the files
+	 * once this has committed.
+	 */
 	@Transactional
-	public void updateRequestDetails(long clientId, long requestId, String address, LocalDate preferredDate,
-			BigDecimal budget, String notes) {
+	public List<String> updateRequest(long clientId, long requestId, NewRequest changed, List<String> keptPhotos,
+			List<String> newPhotos) {
 		RequestState request = lockForClient(clientId, requestId);
 		if (!"pending".equals(request.status())) {
 			throw conflict("Only requests still waiting for a quote can be changed. Please ask Anna about changes.");
 		}
-		requests.updateDetails(requestId, address, preferredDate, budget, notes);
+		if (!requests.findPhotos(requestId).containsAll(keptPhotos)) {
+			throw new ApiException(HttpStatus.BAD_REQUEST, "Some of those photos aren't on this request.");
+		}
+		return requests.replace(requestId, changed, keptPhotos, newPhotos);
 	}
 
 	// ---- Helpers ----

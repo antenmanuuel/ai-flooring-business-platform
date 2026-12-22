@@ -4,7 +4,6 @@ import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -29,7 +28,7 @@ public class RequestRepository {
 			r.budget, r.notes, r.decline_reason, r.status, r.created_at""";
 
 	private static final String ROOM_QUERY = """
-			SELECT rr.room_id, rr.request_id, rr.name, rr.length_ft, rr.width_ft, rr.area_sqft,
+			SELECT rr.room_id, rr.request_id, rr.name, rr.product_id, rr.length_ft, rr.width_ft, rr.area_sqft,
 			       rr.current_flooring, rr.remove_existing, rr.pattern,
 			       p.name AS product_name, p.unit_price, p.pricing_unit
 			FROM RequestRoom rr
@@ -74,8 +73,15 @@ public class RequestRepository {
 					request.notes())
 			.update(keys);
 		long requestId = keys.getKey().longValue();
+		insertRooms(requestId, request.rooms());
+		for (String url : photoUrls) {
+			jdbc.sql("INSERT INTO RequestPhoto (request_id, image_url) VALUES (?, ?)").params(requestId, url).update();
+		}
+		return requestId;
+	}
 
-		for (NewRequest.Room room : request.rooms()) {
+	private void insertRooms(long requestId, List<NewRequest.Room> rooms) {
+		for (NewRequest.Room room : rooms) {
 			jdbc.sql("""
 					INSERT INTO RequestRoom
 					  (request_id, name, product_id, length_ft, width_ft, area_sqft, current_flooring, remove_existing, pattern)
@@ -84,10 +90,6 @@ public class RequestRepository {
 						room.currentFlooring(), room.removeExisting(), room.pattern())
 				.update();
 		}
-		for (String url : photoUrls) {
-			jdbc.sql("INSERT INTO RequestPhoto (request_id, image_url) VALUES (?, ?)").params(requestId, url).update();
-		}
-		return requestId;
 	}
 
 	/** A client's own requests, newest first. */
@@ -207,12 +209,30 @@ public class RequestRepository {
 			.update();
 	}
 
-	/** Changes a request's project details (the client can, while it waits for a first quote). */
-	public void updateDetails(long requestId, String serviceAddress, LocalDate preferredDate, BigDecimal budget,
-			String notes) {
+	/**
+	 * Replaces a request's details, rooms and photos (the client can, while it waits for a first quote): photos
+	 * not in {@code keptPhotos} are removed and {@code newPhotos} added. Returns the removed photo URLs, so their
+	 * files can be deleted. Call inside a transaction.
+	 */
+	public List<String> replace(long requestId, NewRequest request, List<String> keptPhotos, List<String> newPhotos) {
 		jdbc.sql("UPDATE Request SET service_address = ?, preferred_date = ?, budget = ?, notes = ? WHERE request_id = ?")
-			.params(serviceAddress, preferredDate, budget, notes, requestId)
+			.params(request.serviceAddress(), request.preferredDate(), request.budget(), request.notes(), requestId)
 			.update();
+		jdbc.sql("DELETE FROM RequestRoom WHERE request_id = ?").param(requestId).update();
+		insertRooms(requestId, request.rooms());
+		List<String> removed = photosOf(requestId).stream().filter(url -> !keptPhotos.contains(url)).toList();
+		for (String url : removed) {
+			jdbc.sql("DELETE FROM RequestPhoto WHERE request_id = ? AND image_url = ?").params(requestId, url).update();
+		}
+		for (String url : newPhotos) {
+			jdbc.sql("INSERT INTO RequestPhoto (request_id, image_url) VALUES (?, ?)").params(requestId, url).update();
+		}
+		return removed;
+	}
+
+	/** A request's photo URLs, oldest first. */
+	public List<String> findPhotos(long requestId) {
+		return photosOf(requestId);
 	}
 
 	/** The client who sent the request a photo belongs to, if the photo exists. */
@@ -263,7 +283,7 @@ public class RequestRepository {
 	}
 
 	private static RequestRoom mapRoom(ResultSet rs, int rowNum) throws SQLException {
-		return new RequestRoom(rs.getLong("room_id"), rs.getString("name"), rs.getString("product_name"),
+		return new RequestRoom(rs.getLong("room_id"), rs.getString("name"), rs.getLong("product_id"), rs.getString("product_name"),
 				rs.getBigDecimal("unit_price"), rs.getString("pricing_unit"), rs.getBigDecimal("length_ft"),
 				rs.getBigDecimal("width_ft"), rs.getBigDecimal("area_sqft"), rs.getString("current_flooring"),
 				rs.getBoolean("remove_existing"), rs.getString("pattern"));

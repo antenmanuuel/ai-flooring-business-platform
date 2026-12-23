@@ -1,8 +1,9 @@
 import { MAX_PHOTOS, PHOTO_TYPES } from './quoteForm'
 
 // The quote request's photos: previews with remove buttons, an "Add photos" tile, and any problem with the files.
-// photos are { id, file, url } where url is a local preview.
-function PhotoPicker({ photos, error, onAdd, onRemove }) {
+// `kept` are URLs of photos already saved (when editing); `photos` are new files { id, file, url } with local previews.
+function PhotoPicker({ kept = [], photos, error, onAdd, onRemove, onRemoveKept }) {
+  const count = kept.length + photos.length
   function handleChange(e) {
     const files = [...e.target.files]
     e.target.value = '' // lets the client pick the same file again after removing it
@@ -21,6 +22,19 @@ function PhotoPicker({ photos, error, onAdd, onRemove }) {
         </p>
       )}
       <div className="mt-4 flex flex-wrap gap-3">
+        {kept.map((url, i) => (
+          <div key={url} className="relative">
+            <img src={url} alt={`Saved photo ${i + 1}`} className="h-24 w-24 rounded-md border border-line object-cover" />
+            <button
+              type="button"
+              onClick={() => onRemoveKept(url)}
+              aria-label={`Remove saved photo ${i + 1}`}
+              className="absolute -top-2 -right-2 h-6 w-6 rounded-full border border-line bg-white text-sm leading-none hover:text-red-700"
+            >
+              ×
+            </button>
+          </div>
+        ))}
         {photos.map((photo) => (
           <div key={photo.id} className="relative">
             <img src={photo.url} alt={photo.file.name} className="h-24 w-24 rounded-md border border-line object-cover" />
@@ -34,7 +48,7 @@ function PhotoPicker({ photos, error, onAdd, onRemove }) {
             </button>
           </div>
         ))}
-        {photos.length < MAX_PHOTOS && (
+        {count < MAX_PHOTOS && (
           <label className="flex h-24 w-24 cursor-pointer items-center justify-center rounded-md border border-dashed border-line bg-white text-center text-xs text-muted hover:border-ink/30">
             + Add photos
             <input type="file" multiple accept={PHOTO_TYPES.join(',')} onChange={handleChange} className="sr-only" />
@@ -42,7 +56,7 @@ function PhotoPicker({ photos, error, onAdd, onRemove }) {
         )}
       </div>
       <p className="mt-2 text-xs text-muted">
-        {photos.length} of {MAX_PHOTOS} added
+        {count} of {MAX_PHOTOS} added
       </p>
     </>
   )

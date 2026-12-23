@@ -83,10 +83,40 @@ export function checkPhotos(files, alreadyAdded) {
   return { accepted, problems }
 }
 
-// What the server receives: multipart/form-data with the form as JSON in "data", plus the photo files.
-export function toFormData(details, rooms, photos) {
+// What the server receives: multipart/form-data with the form as JSON in "data", plus the new photo files.
+// keptPhotos (when editing): URLs of the request's current photos to keep; the others are removed.
+export function toFormData(details, rooms, photos, keptPhotos) {
+  const data = { ...details, rooms: rooms.map((room) => ({ ...room, id: undefined })) }
+  if (keptPhotos) data.keepPhotos = keptPhotos
   const formData = new FormData()
-  formData.append('data', JSON.stringify({ ...details, rooms: rooms.map((room) => ({ ...room, id: undefined })) }))
+  formData.append('data', JSON.stringify(data))
   for (const photo of photos) formData.append('photos', photo.file)
   return formData
+}
+
+// The form's starting values for an existing request (editing it).
+export function detailsFrom(request) {
+  return {
+    address: request.serviceAddress,
+    preferredDate: request.preferredDate ?? '',
+    budget: request.budget ?? '',
+    notes: request.notes ?? '',
+  }
+}
+
+export function roomsFrom(request) {
+  return request.rooms.map((room, i) => {
+    const measured = room.length !== null && room.width !== null
+    return {
+      id: i + 1,
+      name: room.name,
+      productId: String(room.productId),
+      length: measured ? String(room.length) : '',
+      width: measured ? String(room.width) : '',
+      area: measured ? '' : String(room.area),
+      currentFlooring: room.currentFlooring ?? '',
+      pattern: room.pattern,
+      removeExisting: room.removeExisting,
+    }
+  })
 }

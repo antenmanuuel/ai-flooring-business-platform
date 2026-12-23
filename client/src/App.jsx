@@ -15,6 +15,7 @@ import RequestDetail from './pages/admin/RequestDetail'
 import ClientAccount from './pages/ClientAccount'
 import ClientDashboard from './pages/ClientDashboard'
 import ClientProject from './pages/ClientProject'
+import EditRequest from './pages/EditRequest'
 import Overview from './pages/admin/Overview'
 import ForgotPassword from './pages/ForgotPassword'
 import Home from './pages/Home'
@@ -45,6 +46,7 @@ function App() {
         <Route path="/client" element={<ClientDashboard />} />
         <Route path="/client/request" element={<RequestQuote />} />
         <Route path="/client/requests/:id" element={<ClientProject />} />
+        <Route path="/client/requests/:id/edit" element={<EditRequest />} />
         <Route path="/client/account" element={<ClientAccount />} />
         <Route path="/admin" element={<AdminLayout />}>
           <Route index element={<Overview />} />

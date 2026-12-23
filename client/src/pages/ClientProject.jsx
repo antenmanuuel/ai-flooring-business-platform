@@ -4,7 +4,6 @@ import api from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import RequestRoomsTable from '../components/RequestRoomsTable'
 import SiteHeader from '../components/SiteHeader'
-import EditDetailsForm from '../components/project/EditDetailsForm'
 import QuoteAnswer from '../components/project/QuoteAnswer'
 import QuoteView from '../components/project/QuoteView'
 import StatusBadge from '../components/project/StatusBadge'
@@ -62,10 +61,11 @@ function ClientProject() {
 // One of the client's projects (GET /api/client/requests/:id): the request, Anna's quotes, the order and the invoice.
 function ProjectDetails() {
   const { id } = useParams()
+  const location = useLocation()
   const [project, setProject] = useState(null)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const [editing, setEditing] = useState(false)
+  // A notice from the edit page ("Your changes are saved.") or from an action here.
+  const [notice, setNotice] = useState(location.state?.notice ?? '')
 
   const load = useCallback(
     () =>
@@ -185,10 +185,13 @@ function ProjectDetails() {
             <div className="mt-10 flex flex-wrap items-center justify-between gap-3">
               <h2 className="font-serif text-2xl font-medium">Project details</h2>
               <div className="flex gap-2">
-                {request.status === 'pending' && !editing && (
-                  <button type="button" onClick={() => setEditing(true)} className="rounded-md border border-line bg-white px-3.5 py-2 text-sm hover:border-ink/30">
-                    Edit details
-                  </button>
+                {request.status === 'pending' && (
+                  <Link
+                    to={`/client/requests/${request.id}/edit`}
+                    className="rounded-md border border-line bg-white px-3.5 py-2 text-sm hover:border-ink/30"
+                  >
+                    Change request
+                  </Link>
                 )}
                 {CANCELABLE.includes(request.status) && (
                   <button type="button" onClick={cancel} className="rounded-md border border-red-300 bg-white px-3.5 py-2 text-sm text-red-700 hover:border-red-500">
@@ -197,18 +200,7 @@ function ProjectDetails() {
                 )}
               </div>
             </div>
-            {editing ? (
-              <EditDetailsForm
-                request={request}
-                onSaved={() => {
-                  setEditing(false)
-                  setNotice('Your changes are saved.')
-                  load()
-                }}
-                onCancel={() => setEditing(false)}
-              />
-            ) : (
-              <dl className="mt-4 grid gap-x-6 gap-y-4 text-sm sm:grid-cols-3">
+            <dl className="mt-4 grid gap-x-6 gap-y-4 text-sm sm:grid-cols-3">
                 <div>
                   <dt className="text-muted">Service address</dt>
                   <dd className="mt-1">{request.serviceAddress}</dd>
@@ -222,14 +214,13 @@ function ProjectDetails() {
                   <dd className="mt-1">{request.budget !== null ? money.format(request.budget) : 'Not given'}</dd>
                 </div>
               </dl>
-            )}
 
             <h2 className="mt-10 font-serif text-2xl font-medium">Rooms &amp; flooring</h2>
             <div className="mt-4">
               <RequestRoomsTable rooms={request.rooms} totalArea={request.totalArea} />
             </div>
 
-            {request.notes && !editing && (
+            {request.notes && (
               <>
                 <h2 className="mt-10 font-serif text-2xl font-medium">Notes for Anna</h2>
                 <p className="mt-3">“{request.notes}”</p>

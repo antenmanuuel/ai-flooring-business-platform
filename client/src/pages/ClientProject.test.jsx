@@ -5,7 +5,7 @@ import api from '../api/client'
 import { renderPage, testClient } from '../test/renderPage'
 import ClientProject from './ClientProject'
 
-vi.mock('../api/client', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }))
+vi.mock('../api/client', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
 
 const request = {
   id: 1002, status: 'quoted', createdAt: '2026-11-21T15:00:00Z', serviceAddress: '4521 Woodward Ave', preferredDate: null,
@@ -18,7 +18,7 @@ const quote = (fields) => ({
   items: [{ kind: 'labor', description: 'Installation', quantity: 6, unit: 'hour', unitPrice: 55, amount: 330 }],
   ...fields,
 })
-const project = (fields) => ({ request, quotes: [quote()], order: null, invoice: null, ...fields })
+const project = (fields) => ({ request, quotes: [quote()], order: null, invoice: null, messages: [], ...fields })
 const renderProject = () => renderPage(<ClientProject />, { path: '/client/requests/:id', route: '/client/requests/1002', client: testClient })
 
 describe('ClientProject', () => {
@@ -54,7 +54,7 @@ describe('ClientProject', () => {
         request: { ...request, status: 'accepted' },
         quotes: [quote({ status: 'accepted' })],
         order: { id: 3001, status: 'scheduled', installDate: '2026-12-10' },
-        invoice: { id: 5001, status: 'partial', amount: 1144.8, paid: 500, balance: 644.8, dueDate: '2026-12-31', overdue: false,
+        invoice: { id: 5001, requestId: 1002, createdAt: '2026-12-01T15:00:00Z', status: 'partial', amount: 1144.8, paid: 500, balance: 644.8, dueDate: '2026-12-31', overdue: false,
           payments: [{ id: 1, amount: 500, method: 'check', paidOn: '2026-12-01' }] },
       }),
     })
@@ -67,17 +67,11 @@ describe('ClientProject', () => {
     expect(screen.queryByRole('button', { name: 'Cancel request' })).not.toBeInTheDocument()
   })
 
-  it('edits details and cancels while waiting for a quote', async () => {
+  it('links to changing the request and cancels while waiting for a quote', async () => {
     api.get.mockResolvedValue({ data: project({ request: { ...request, status: 'pending' }, quotes: [] }) })
-    api.patch.mockResolvedValue({})
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     renderProject()
-    await userEvent.click(await screen.findByRole('button', { name: 'Edit details' }))
-    const address = screen.getByLabelText('Service address')
-    await userEvent.clear(address)
-    await userEvent.type(address, '9 Elm St')
-    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
-    expect(api.patch).toHaveBeenCalledWith('/client/requests/1002', expect.objectContaining({ address: '9 Elm St' }))
+    expect(await screen.findByRole('link', { name: 'Change request' })).toHaveAttribute('href', '/client/requests/1002/edit')
 
     await userEvent.click(screen.getByRole('button', { name: 'Cancel request' }))
     expect(api.post).toHaveBeenCalledWith('/client/requests/1002/cancel')

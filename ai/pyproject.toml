@@ -1,7 +1,7 @@
 [project]
-name = "anna-flooring-ai"
+name = "floorwise-ai-assistant"
 version = "0.1.0"
-description = "Anna Flooring website assistant: RAG with LangChain, ChromaDB and Claude"
+description = "FloorWise AI assistant service: RAG with LangChain, ChromaDB and Claude"
 requires-python = ">=3.13"
 dependencies = [
     "anthropic>=2.12.0",

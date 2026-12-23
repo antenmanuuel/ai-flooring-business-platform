@@ -1,6 +1,6 @@
-# Anna Flooring
+# FloorWise AI
 
-A website for a flooring sales and installation business.
+An AI-powered platform for flooring sales and installation businesses, shown here running the website of an example business, Anna Flooring.
 
 Clients request quotes for their rooms, get an itemized quote, accept it, message Anna about the project, and follow their installation and invoice online (and print both). Anna, the owner, runs the business from a dashboard: quotes, an installation calendar, bills, clients (including phone customers she adds herself), a contact form inbox, products and reports. Two AI assistants (RAG with LangChain, ChromaDB and Claude) answer questions from the business's guides and each user's own data.
 
@@ -261,8 +261,8 @@ Do this once, after cloning.
 1. Clone the repo:
 
    ```bash
-   git clone https://github.com/antenmanuuel/anna-flooring.git
-   cd anna-flooring
+   git clone https://github.com/antenmanuuel/floorwise-ai.git
+   cd floorwise-ai
    ```
 
 2. Copy `server/.env.example` to `server/.env`.
@@ -298,14 +298,15 @@ Then open http://localhost:5173. The website forwards `/api/assistant` requests 
 
 Output from each one is prefixed with `[server]`, `[client]` or `[ai]`. Ctrl+C stops all of them, and if one stops (for example, the server can't start because port 5050 is in use), the others are stopped too.
 
-To run them separately instead, use two terminals:
+To run them separately instead, use three terminals:
 
 ```bash
 cd server && npm run dev   # server, http://localhost:5050
 cd client && npm run dev   # website, http://localhost:5173
+npm run dev:ai             # AI assistant (from the repo root), http://localhost:8000
 ```
 
-Both ports must be free. If another app is already using 5050, the server won't start; if 5173 is taken, the website moves to another port but still sends its requests to whatever is running on 5050.
+The ports must be free. If another app is already using 5050, the server won't start; if 5173 is taken, the website moves to another port but still sends its requests to whatever is running on 5050.
 
 The website reloads on save. After changing Java code, stop the server (Ctrl+C) and start it again, or run it from an IDE that rebuilds on save (Spring Boot DevTools then restarts it automatically).
 
@@ -457,7 +458,7 @@ From the repo root (shortcuts; the root has no packages to install):
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Starts the server and the website together |
+| `npm run dev` | Starts the server, the website and the AI assistant together |
 | `npm run dev:server` | Starts only the server |
 | `npm run dev:client` | Starts only the website |
 | `npm run dev:ai` | Starts only the AI assistant |

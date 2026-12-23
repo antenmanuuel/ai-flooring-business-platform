@@ -4,11 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Anna Flooring — a website for a flooring sales/installation business: public pages, client registration/login, and an admin dashboard. React (Vite, Tailwind v4) client in `client/`; Java Spring Boot 4 (Maven, Java 25 LTS) server in `server/`; MySQL 8. Requires Node 22.9+ and JDK 25. Maven is not installed globally. The user runs the server through npm scripts in `server/package.json`, which call the Maven wrapper via `server/scripts/mvnw.mjs` (picks `mvnw` or `mvnw.cmd`, forwards Ctrl+C). The server has no npm dependencies.
+FloorWise AI (the project and repo name, `floorwise-ai`) — a platform for flooring sales/installation businesses, running the website of an example business, Anna Flooring: public pages, client registration/login, and an admin dashboard. React (Vite, Tailwind v4) client in `client/`; Java Spring Boot 4 (Maven, Java 25 LTS) server in `server/`; Python AI assistant service in `ai/`; MySQL 8. Requires Node 22.9+, JDK 25 and uv. Maven is not installed globally. The user runs the server through npm scripts in `server/package.json`, which call the Maven wrapper via `server/scripts/mvnw.mjs` (picks `mvnw` or `mvnw.cmd`, forwards Ctrl+C). The server has no npm dependencies.
 
 ## Commands
 
-The root `package.json` has shortcut scripts only (no dependencies): `npm run dev` runs `scripts/dev.mjs`, which starts `server/` and `client/` together with `[server]`/`[client]` prefixes and stops both on Ctrl+C or when either exits; also `dev:server`, `dev:client`, `db:setup`, `build`, `lint`. They can still be run separately from each folder.
+The root `package.json` has shortcut scripts only (no dependencies): `npm run dev` runs `scripts/dev.mjs`, which starts `server/`, `client/` and `ai/` together with `[server]`/`[client]`/`[ai]` prefixes and stops them all on Ctrl+C or when any exits (so it needs uv installed); also `dev:server`, `dev:client`, `dev:ai`, `db:setup`, `build` (server and client), `lint`, `test`, `test:ai`, `test:e2e`. They can still be run separately from each folder.
 
 Server, from `server/`:
 - `npm run dev` (or `npm start`) — API on port 5050. Java changes are not hot-reloaded from the terminal; restart, or rebuild from an IDE so DevTools restarts it.
@@ -20,7 +20,7 @@ Server, from `server/`:
 
 Client, from `client/`: `npm install`, `npm run dev` (Vite, port 5173), `npm run build`, `npm run lint` (oxlint, config in `.oxlintrc.json`).
 
-AI, from `ai/`: `uv run ruff check .` and `uv run ruff format .` (settings in `ai/pyproject.toml`: line length 120, rules E/F/W/B/SIM/UP/I; CI checks both). Root `npm run lint` runs all three linters.
+AI, from `ai/`: `uv sync`, `uv run uvicorn app.main:app --port 8000 --reload` (root `npm run dev:ai`), `uv run ruff check .` and `uv run ruff format .` (settings in `ai/pyproject.toml`: line length 120, rules E/F/W/B/SIM/UP/I; CI checks both). Root `npm run lint` runs all three linters.
 
 The Maven wrapper (`server/.mvn/wrapper/maven-wrapper.properties`) is pinned to Maven 3.9.16, the version IntelliJ 2026.2 bundles. IntelliJ imports through the wrapper, and Maven 3.10.x breaks its import with `Guice/MissingImplementation ... ArtifactHandlerManager`. Don't bump the wrapper past 3.9.x until IntelliJ supports it.
 
@@ -28,17 +28,18 @@ Editors: VS Code is used for `client/` only. The repo's `.vscode/settings.json` 
 
 `curl localhost:5050/api/health` / `/api/db-health` — quick server and MySQL checks. `/api/actuator/health` is Spring Boot Actuator (only `health` is exposed, no details).
 
-Tests: `npm test` in `server/` (JUnit 5 + MockMvc, `src/test`; `@ActiveProfiles("test")` → `application-test.properties`), `npm test` in `client/` (Vitest + React Testing Library, `*.test.jsx` next to the code, helpers in `src/test/`), `npm run test:e2e` in `client/` (Playwright, `client/e2e/`). Root `npm test` runs server then client. CI: `.github/workflows/ci.yml` (server tests with a MySQL service, Playwright, website lint/test/build, `docker compose build`).
+Tests: `npm test` in `server/` (JUnit 5 + MockMvc, `src/test`; `@ActiveProfiles("test")` → `application-test.properties`), `npm test` in `client/` (Vitest + React Testing Library, `*.test.jsx` next to the code, helpers in `src/test/`), `npm run test:e2e` in `client/` (Playwright, `client/e2e/`; first run needs `npx playwright install chromium`), `uv run pytest` in `ai/`. Root `npm test` runs server, client, then ai (not Playwright). CI: `.github/workflows/ci.yml` (server lint/tests with a MySQL service, Playwright, AI lint/tests, website lint/test/build, `docker compose build`).
+- One test: `npm test -- -Dtest=ProjectApiTests` (or `-Dtest=ProjectApiTests#methodName`) in `server/`; `npm test -- src/pages/Login.test.jsx` (add `-t "name"`) in `client/`; `npx playwright test e2e/account.spec.js` in `client/`; `uv run pytest tests/test_rag.py -k name` in `ai/`. Server API tests and Playwright need local MySQL running and `server/.env` filled in.
 - Server tests extend `ApiTestSupport`: whole app with MockMvc against `anna_flooring_springboot_test` (created via `createDatabaseIfNotExist`, built by Flyway). It deletes every table's rows before each test and asserts the database name ends in `_test`, so never point the test profile at a real database. It also calls `LoginAttemptLimiter.clear()`.
 - Playwright (`client/playwright.config.js`) starts its own server on 5060 (`db:setup` + `dev` with `DB_NAME=anna_flooring_springboot_e2e`, its own admin `admin@e2e.test`) and Vite on 5180 with `API_URL` pointing the proxy at 5060. Tests create accounts with unique emails, so the e2e database just accumulates; never reuse dev data in it. One worker. Use the `logOut` helper (waits for the logout) before logging in again.
 
-Docker: `compose.yaml` at the root runs mysql, a one-off `setup` service (DatabaseSetup from the same jar via `PropertiesLauncher`; it `touch`es `.env` because DatabaseSetup requires one), `server`, and `web` (nginx serving `client/dist`, proxying `/api` to `server:5050`, see `client/nginx.conf`) on host port 8080. Only `web` is published. Server settings come from environment variables; uploads live in a volume at `/app/uploads`. `JWT_SECRET` and `ADMIN_PASSWORD` are required (`${VAR:?}`), so `docker compose` (even `build`, hence the placeholder env in CI) fails without a root `.env`. The server's health check waits for Actuator to report UP.
+Docker: `compose.yaml` at the root runs mysql, a one-off `setup` service (DatabaseSetup from the same jar via `PropertiesLauncher`; it `touch`es `.env` because DatabaseSetup requires one), `server`, `ai` (index and question log in the `ai-data` volume; starts without `ANTHROPIC_API_KEY`, but the chat then says it isn't set up), and `web` (nginx serving `client/dist`, proxying `/api/assistant` to `ai:8000` and the rest of `/api` to `server:5050`, see `client/nginx.conf`) on host port 8080. Only `web` is published. Server settings come from environment variables; uploads live in a volume at `/app/uploads`. `JWT_SECRET` and `ADMIN_PASSWORD` are required (`${VAR:?}`), so `docker compose` (even `build`, hence the placeholder env in CI) fails without a root `.env`. The server's health check waits for Actuator to report UP.
 
 Config lives in `server/.env` (copied from `server/.env.example`, `KEY=value`, no quotes), imported by `application.properties` via `spring.config.import=optional:file:.env[.properties]` relative to the working directory — so the server must be started from `server/`. Real environment variables override `.env`. The server fails at startup if `JWT_SECRET` is missing or under 32 bytes.
 
 Database: `anna_flooring_springboot_db` by default (`DB_NAME`).
 
-The company is "Anna Flooring"; Anna Johnson is the owner (the admin account), so the personal name appears only for the admin.
+The company shown on the website, in emails and in the AI prompts is "Anna Flooring" (not FloorWise AI, which only names the project); Anna Johnson is the owner (the admin account), so the personal name appears only for the admin.
 
 Seeded admin: `annajohnson@flooring.com` / `Anna@12345` (overridable via `ADMIN_EMAIL`/`ADMIN_PASSWORD`).
 

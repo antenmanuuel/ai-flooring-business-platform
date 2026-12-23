@@ -44,16 +44,19 @@ public class ProjectWorkflow {
 	private final OrderRepository orders;
 	private final InvoiceRepository invoices;
 	private final ClientRepository clients;
+	private final MessageRepository messages;
 	private final Emails emails;
 	private final BusinessTime businessTime;
 
 	public ProjectWorkflow(RequestRepository requests, QuoteRepository quotes, OrderRepository orders,
-			InvoiceRepository invoices, ClientRepository clients, Emails emails, BusinessTime businessTime) {
+			InvoiceRepository invoices, ClientRepository clients, MessageRepository messages, Emails emails,
+			BusinessTime businessTime) {
 		this.requests = requests;
 		this.quotes = quotes;
 		this.orders = orders;
 		this.invoices = invoices;
 		this.clients = clients;
+		this.messages = messages;
 		this.emails = emails;
 		this.businessTime = businessTime;
 	}
@@ -243,6 +246,31 @@ public class ProjectWorkflow {
 			throw new ApiException(HttpStatus.BAD_REQUEST, "Some of those photos aren't on this request.");
 		}
 		return requests.replace(requestId, changed, keptPhotos, newPhotos);
+	}
+
+	// ---- Messages ----
+
+	/** Anna writes on a project's thread; the client is emailed. */
+	@Transactional
+	public void messageFromAdmin(long requestId, String body) {
+		RequestState request = lockForAdmin(requestId);
+		messages.insert(requestId, "admin", body);
+		emails.messageFromAnna(request.email(), request.firstName(), requestId, body);
+	}
+
+	/** The client writes on their project's thread; Anna is emailed. */
+	@Transactional
+	public void messageFromClient(long clientId, long requestId, String body) {
+		RequestState request = lockForClient(clientId, requestId);
+		messages.insert(requestId, "client", body);
+		notifyAdmins(admin -> emails.messageFromClient(admin, request.clientName(), requestId, body));
+	}
+
+	/** The client opened their project: Anna's messages count as read (a 404 if it isn't theirs). */
+	@Transactional
+	public void clientReadMessages(long clientId, long requestId) {
+		lockForClient(clientId, requestId);
+		messages.markRead(requestId, "client");
 	}
 
 	// ---- Helpers ----

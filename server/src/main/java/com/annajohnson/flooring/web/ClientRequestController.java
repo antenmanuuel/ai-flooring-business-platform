@@ -25,6 +25,8 @@ import com.annajohnson.flooring.auth.AuthInterceptor;
 import com.annajohnson.flooring.client.ClientRow;
 import com.annajohnson.flooring.project.Invoice;
 import com.annajohnson.flooring.project.InvoiceRepository;
+import com.annajohnson.flooring.project.Message;
+import com.annajohnson.flooring.project.MessageRepository;
 import com.annajohnson.flooring.project.OrderRepository;
 import com.annajohnson.flooring.project.ProjectWorkflow;
 import com.annajohnson.flooring.project.Quote;
@@ -49,16 +51,19 @@ public class ClientRequestController {
 	private final QuoteRepository quotes;
 	private final OrderRepository orders;
 	private final InvoiceRepository invoices;
+	private final MessageRepository messages;
 	private final ProjectWorkflow workflow;
 
 	public ClientRequestController(RequestRepository requests, RequestForms forms, ImageStorage images,
-			QuoteRepository quotes, OrderRepository orders, InvoiceRepository invoices, ProjectWorkflow workflow) {
+			QuoteRepository quotes, OrderRepository orders, InvoiceRepository invoices, MessageRepository messages,
+			ProjectWorkflow workflow) {
 		this.requests = requests;
 		this.forms = forms;
 		this.images = images;
 		this.quotes = quotes;
 		this.orders = orders;
 		this.invoices = invoices;
+		this.messages = messages;
 		this.workflow = workflow;
 	}
 
@@ -108,8 +113,9 @@ public class ClientRequestController {
 		return Map.of("requests", requests.findSummariesByClient(client.id()));
 	}
 
-	/** Everything the client sees about one project: the request, Anna's quotes, the order and its invoice. */
-	public record ProjectResponse(RequestDetails request, List<Quote> quotes, WorkOrder order, Invoice invoice) {
+	/** Everything the client sees about one project: the request, Anna's quotes, the order, its invoice and messages. */
+	public record ProjectResponse(RequestDetails request, List<Quote> quotes, WorkOrder order, Invoice invoice,
+			List<Message> messages) {
 	}
 
 	/**
@@ -123,7 +129,27 @@ public class ClientRequestController {
 			.orElseThrow(() -> ApiException.notFound(NOT_FOUND));
 		WorkOrder order = orders.findByRequest(request.id()).map(WorkOrder::withoutNotes).orElse(null);
 		Invoice invoice = order == null ? null : invoices.findOpenForOrder(order.id()).orElse(null);
-		return new ProjectResponse(request, quotes.findByRequest(request.id()), order, invoice);
+		return new ProjectResponse(request, quotes.findByRequest(request.id()), order, invoice,
+				messages.findByRequest(request.id()));
+	}
+
+	/** Body: { body }. The client writes to Anna about this project; she's emailed. Returns the thread. */
+	@PostMapping("/{id}/messages")
+	public ResponseEntity<Map<String, List<Message>>> postMessage(
+			@RequestAttribute(AuthInterceptor.CURRENT_CLIENT) ClientRow client, @PathVariable String id,
+			@RequestBody(required = false) Map<String, Object> body) {
+		long requestId = PathIds.parse(id, NOT_FOUND);
+		String text = AdminQuoteController.readMessage(body);
+		workflow.messageFromClient(client.id(), requestId, text);
+		return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("messages", messages.findByRequest(requestId)));
+	}
+
+	/** The client has seen Anna's messages on this project. */
+	@PostMapping("/{id}/messages/read")
+	public ResponseEntity<Void> readMessages(@RequestAttribute(AuthInterceptor.CURRENT_CLIENT) ClientRow client,
+			@PathVariable String id) {
+		workflow.clientReadMessages(client.id(), PathIds.parse(id, NOT_FOUND));
+		return ResponseEntity.noContent().build();
 	}
 
 	/**

@@ -127,6 +127,35 @@ public class Emails {
 				""".formatted(firstName, requestId, why));
 	}
 
+	/** To the client: Anna wrote on their project. */
+	public void messageFromAnna(String email, String firstName, long requestId, String message) {
+		send(email, "A message from Anna about R-" + requestId, """
+				Hi %s,
+
+				Anna wrote about your project R-%d:
+
+				%s
+
+				Reply on your project's page:
+				%s/client/requests/%d
+				""".formatted(firstName, requestId, quoted(message), publicUrl, requestId));
+	}
+
+	/** To Anna: a client wrote on their project. */
+	public void messageFromClient(String adminEmail, String clientName, long requestId, String message) {
+		send(adminEmail, "New message from " + clientName + " about R-" + requestId, """
+				%s wrote about R-%d:
+
+				%s
+
+				%s/admin/requests/%d
+				""".formatted(clientName, requestId, quoted(message), publicUrl, requestId));
+	}
+
+	private static String quoted(String message) {
+		return message.lines().map(line -> "> " + line).reduce((a, b) -> a + "\n" + b).orElse("");
+	}
+
 	private void send(String to, String subject, String body) {
 		Runnable email = () -> mailer.send(to, subject, body + "\n" + BUSINESS + "\n" + phone + "\n");
 		if (TransactionSynchronizationManager.isSynchronizationActive()) {

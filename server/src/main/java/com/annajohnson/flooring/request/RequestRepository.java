@@ -41,7 +41,9 @@ public class RequestRepository {
 			       (SELECT q.total FROM Quote q WHERE q.request_id = r.request_id AND q.status = 'sent') AS open_quote_total,
 			       o.order_id, o.status AS order_status, DATE_FORMAT(o.install_date, '%Y-%m-%d') AS install_date,
 			       i.invoice_id, i.amount - COALESCE(pay.paid, 0) AS balance_due,
-			       DATE_FORMAT(i.due_date, '%Y-%m-%d') AS invoice_due_date
+			       DATE_FORMAT(i.due_date, '%Y-%m-%d') AS invoice_due_date,
+			       (SELECT COUNT(*) FROM RequestMessage m
+			        WHERE m.request_id = r.request_id AND m.author = 'admin' AND m.read_at IS NULL) AS unread_messages
 			FROM Request r
 			JOIN (SELECT request_id, COUNT(*) AS room_count, SUM(area_sqft) AS total_area,
 			             GROUP_CONCAT(name ORDER BY room_id SEPARATOR ', ') AS room_names
@@ -100,7 +102,7 @@ public class RequestRepository {
 					rs.getTimestamp("created_at").toInstant(), rs.getInt("room_count"), rs.getBigDecimal("total_area"),
 					rs.getString("room_names"), rs.getBigDecimal("open_quote_total"), nullableLong(rs, "order_id"),
 					rs.getString("order_status"), rs.getString("install_date"), nullableLong(rs, "invoice_id"),
-					rs.getBigDecimal("balance_due"), rs.getString("invoice_due_date")))
+					rs.getBigDecimal("balance_due"), rs.getString("invoice_due_date"), rs.getInt("unread_messages")))
 			.list();
 	}
 

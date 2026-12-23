@@ -25,6 +25,8 @@ import org.springframework.web.bind.annotation.RestController;
 import com.annajohnson.flooring.BusinessTime;
 import com.annajohnson.flooring.project.Invoice;
 import com.annajohnson.flooring.project.InvoiceRepository;
+import com.annajohnson.flooring.project.Message;
+import com.annajohnson.flooring.project.MessageRepository;
 import com.annajohnson.flooring.project.NewQuote;
 import com.annajohnson.flooring.project.OrderRepository;
 import com.annajohnson.flooring.project.ProjectWorkflow;
@@ -51,21 +53,27 @@ public class AdminQuoteController {
 	private final QuoteRepository quotes;
 	private final OrderRepository orders;
 	private final InvoiceRepository invoices;
+	private final MessageRepository messages;
 	private final ProjectWorkflow workflow;
 	private final BusinessTime businessTime;
 
 	public AdminQuoteController(RequestRepository requests, QuoteRepository quotes, OrderRepository orders,
-			InvoiceRepository invoices, ProjectWorkflow workflow, BusinessTime businessTime) {
+			InvoiceRepository invoices, MessageRepository messages, ProjectWorkflow workflow, BusinessTime businessTime) {
 		this.requests = requests;
 		this.quotes = quotes;
 		this.orders = orders;
 		this.invoices = invoices;
+		this.messages = messages;
 		this.workflow = workflow;
 		this.businessTime = businessTime;
 	}
 
-	/** Everything about one project: the request, every quote (newest first), the order and its invoice. */
-	public record ProjectResponse(RequestDetails request, List<Quote> quotes, WorkOrder order, Invoice invoice) {
+	/**
+	 * Everything about one project: the request, every quote (newest first), the order, its invoice, and the
+	 * messages with the client (oldest first).
+	 */
+	public record ProjectResponse(RequestDetails request, List<Quote> quotes, WorkOrder order, Invoice invoice,
+			List<Message> messages) {
 	}
 
 	public record CreatedResponse(long id) {
@@ -77,7 +85,33 @@ public class AdminQuoteController {
 		RequestDetails request = requests.findWithClient(requestId).orElseThrow(() -> ApiException.notFound(NOT_FOUND));
 		WorkOrder order = orders.findByRequest(requestId).orElse(null);
 		Invoice invoice = order == null ? null : invoices.findOpenForOrder(order.id()).orElse(null);
-		return new ProjectResponse(request, quotes.findByRequest(requestId), order, invoice);
+		return new ProjectResponse(request, quotes.findByRequest(requestId), order, invoice,
+				messages.findByRequest(requestId));
+	}
+
+	/** Body: { body }. Anna writes to the client on this project; they're emailed. Returns the thread. */
+	@PostMapping("/{id}/messages")
+	public ResponseEntity<Map<String, List<Message>>> postMessage(@PathVariable String id,
+			@RequestBody(required = false) Map<String, Object> body) {
+		long requestId = PathIds.parse(id, NOT_FOUND);
+		String text = readMessage(body);
+		workflow.messageFromAdmin(requestId, text);
+		return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("messages", messages.findByRequest(requestId)));
+	}
+
+	/** Anna has seen the client's messages on this project. */
+	@PostMapping("/{id}/messages/read")
+	public ResponseEntity<Void> readMessages(@PathVariable String id) {
+		messages.markRead(PathIds.parse(id, NOT_FOUND), "admin");
+		return ResponseEntity.noContent().build();
+	}
+
+	/** A message's text: required, up to 4000 characters. */
+	static String readMessage(Map<String, Object> body) {
+		Map<String, String> errors = new LinkedHashMap<>();
+		String text = requiredText(errors, "body", body == null ? null : body.get("body"), "Message", 4000);
+		FormFields.check(errors);
+		return text;
 	}
 
 	/**

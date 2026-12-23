@@ -31,7 +31,7 @@ const renderDetail = () => renderPage(<RequestDetail />, { path: '/admin/request
 
 describe('RequestDetail', () => {
   beforeEach(() => {
-    api.get.mockResolvedValue({ data: { request, quotes: [], order: null, invoice: null } })
+    api.get.mockResolvedValue({ data: { request, quotes: [], order: null, invoice: null, messages: [] } })
     api.post.mockResolvedValue({ data: { id: 9 } })
   })
 
@@ -44,7 +44,7 @@ describe('RequestDetail', () => {
     // 110 x 7.50 + 100 x 3 = 1125, plus 6% tax
     expect(screen.getByTestId('quote-total')).toHaveTextContent('$1,192.50')
 
-    api.get.mockResolvedValueOnce({ data: { request: { ...request, status: 'quoted' }, quotes: [sentQuote], order: null, invoice: null } })
+    api.get.mockResolvedValueOnce({ data: { request: { ...request, status: 'quoted' }, quotes: [sentQuote], order: null, invoice: null, messages: [] } })
     await userEvent.click(within(builder).getByRole('button', { name: 'Send quote' }))
     const [url, payload] = api.post.mock.calls[0]
     expect(url).toBe('/admin/requests/1002/quotes')
@@ -79,12 +79,29 @@ describe('RequestDetail', () => {
         quotes: [{ ...sentQuote, status: 'accepted' }],
         order: { id: 3001, status: 'scheduled', installDate: '2026-12-10' },
         invoice: { id: 5001, status: 'partial', amount: 1144.8, paid: 500 },
+        messages: [],
       },
     })
     renderDetail()
     expect(await screen.findByText('Order O-3001')).toBeInTheDocument()
     expect(screen.getByText('Installation Dec 10, 2026')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Open the invoice' })).toHaveAttribute('href', '/admin/bills/5001')
-    expect(screen.queryByRole('button', { name: /quote/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /(Write|Revise) quote/ })).not.toBeInTheDocument()
+  })
+
+  it("marks the client's messages read and replies", async () => {
+    const fromJohn = { id: 1, author: 'client', body: 'Can you do Friday?', createdAt: '2026-11-22T16:00:00Z', readAt: null }
+    const reply = { id: 2, author: 'admin', body: 'Friday is fine.', createdAt: '2026-11-22T17:00:00Z', readAt: null }
+    api.get.mockResolvedValue({ data: { request, quotes: [], order: null, invoice: null, messages: [fromJohn] } })
+    api.post.mockResolvedValue({ data: { messages: [fromJohn, reply] } })
+    renderDetail()
+    expect(await screen.findByText('Can you do Friday?')).toBeInTheDocument()
+    expect(screen.getByText(/^John ·/)).toBeInTheDocument()
+    expect(api.post).toHaveBeenCalledWith('/admin/requests/1002/messages/read')
+
+    await userEvent.type(screen.getByLabelText('New message'), 'Friday is fine.')
+    await userEvent.click(screen.getByRole('button', { name: 'Send message' }))
+    expect(api.post).toHaveBeenCalledWith('/admin/requests/1002/messages', { body: 'Friday is fine.' })
+    expect(await screen.findByText('Friday is fine.')).toBeInTheDocument()
   })
 })

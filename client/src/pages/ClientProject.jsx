@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useParams } from 'react-router'
 import api from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import RequestRoomsTable from '../components/RequestRoomsTable'
 import SiteHeader from '../components/SiteHeader'
+import MessageThread from '../components/project/MessageThread'
 import QuoteAnswer from '../components/project/QuoteAnswer'
 import QuoteView from '../components/project/QuoteView'
 import StatusBadge from '../components/project/StatusBadge'
@@ -66,6 +67,7 @@ function ProjectDetails() {
   const [error, setError] = useState('')
   // A notice from the edit page ("Your changes are saved.") or from an action here.
   const [notice, setNotice] = useState(location.state?.notice ?? '')
+  const markedRead = useRef(false)
 
   const load = useCallback(
     () =>
@@ -80,6 +82,20 @@ function ProjectDetails() {
   useEffect(() => {
     load()
   }, [load])
+
+  // Opening the project means Anna's messages have been seen (once per visit, only if there are unread ones).
+  useEffect(() => {
+    if (markedRead.current || !project) return
+    if (project.messages.some((m) => m.author === 'admin' && !m.readAt)) {
+      markedRead.current = true
+      api.post(`/client/requests/${id}/messages/read`).catch(() => {})
+    }
+  }, [project, id])
+
+  async function sendMessage(body) {
+    const { data } = await api.post(`/client/requests/${id}/messages`, { body })
+    setProject({ ...project, messages: data.messages })
+  }
 
   async function cancel() {
     if (!window.confirm('Cancel this request? Anna will be told.')) return
@@ -181,6 +197,8 @@ function ProjectDetails() {
             )}
 
             {project.invoice && <InvoiceSection invoice={project.invoice} />}
+
+            <MessageThread messages={project.messages} viewer="client" otherName="Anna" onSend={sendMessage} />
 
             <div className="mt-10 flex flex-wrap items-center justify-between gap-3">
               <h2 className="font-serif text-2xl font-medium">Project details</h2>

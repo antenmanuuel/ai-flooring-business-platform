@@ -77,6 +77,24 @@ describe('ClientProject', () => {
     expect(api.post).toHaveBeenCalledWith('/client/requests/1002/cancel')
   })
 
+  it('shows the messages, marks Anna\'s as read and sends a new one', async () => {
+    const fromAnna = { id: 1, author: 'admin', body: 'When can I measure?', createdAt: '2026-11-22T16:00:00Z', readAt: null }
+    api.get.mockResolvedValue({ data: project({ messages: [fromAnna] }) })
+    const mine = { id: 2, author: 'client', body: 'Friday works', createdAt: '2026-11-22T17:00:00Z', readAt: null }
+    api.post.mockResolvedValue({ data: { messages: [fromAnna, mine] } })
+    renderProject()
+    expect(await screen.findByText('When can I measure?')).toBeInTheDocument()
+    expect(api.post).toHaveBeenCalledWith('/client/requests/1002/messages/read')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Send message' }))
+    expect(screen.getByText('Write a message first.')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('New message'), 'Friday works')
+    await userEvent.click(screen.getByRole('button', { name: 'Send message' }))
+    expect(api.post).toHaveBeenCalledWith('/client/requests/1002/messages', { body: 'Friday works' })
+    expect(await screen.findByText('Friday works')).toBeInTheDocument()
+    expect(screen.getByLabelText('New message')).toHaveValue('')
+  })
+
   it("shows Anna's reason when she declined", async () => {
     api.get.mockResolvedValue({ data: project({ request: { ...request, status: 'rejected', declineReason: 'Outside our area.' }, quotes: [] }) })
     renderProject()

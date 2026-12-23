@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import api from '../../api/client'
 import QuoteBuilder from '../../components/admin/QuoteBuilder'
 import RequestSummary from '../../components/admin/RequestSummary'
+import MessageThread from '../../components/project/MessageThread'
 import QuoteView from '../../components/project/QuoteView'
 import StatusBadge from '../../components/project/StatusBadge'
 import {
@@ -39,6 +40,21 @@ function RequestDetail() {
   useEffect(() => {
     load()
   }, [load])
+
+  // Opening the project means the client's messages have been seen (once per visit, only if there are unread ones).
+  const markedRead = useRef(false)
+  useEffect(() => {
+    if (markedRead.current || !project) return
+    if (project.messages.some((m) => m.author === 'client' && !m.readAt)) {
+      markedRead.current = true
+      api.post(`/admin/requests/${id}/messages/read`).catch(() => {})
+    }
+  }, [project, id])
+
+  async function sendMessage(body) {
+    const { data } = await api.post(`/admin/requests/${id}/messages`, { body })
+    setProject((current) => ({ ...current, messages: data.messages }))
+  }
 
   if (error) {
     return (
@@ -154,6 +170,13 @@ function RequestDetail() {
           ))}
         </div>
       </section>
+
+      <MessageThread
+        messages={project.messages}
+        viewer="admin"
+        otherName={request.client.firstName}
+        onSend={sendMessage}
+      />
     </>
   )
 }

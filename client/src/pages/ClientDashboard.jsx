@@ -33,6 +33,14 @@ function summarize(requests, today) {
 
   const attention = [
     ...requests
+      .filter((r) => r.unreadMessages > 0)
+      .map((r) => ({
+        id: `message-${r.id}`,
+        kind: 'New message',
+        text: `Anna sent ${r.unreadMessages === 1 ? 'a message' : `${r.unreadMessages} messages`} about your ${r.roomNames}`,
+        to: r.id,
+      })),
+    ...requests
       .filter((r) => r.openQuoteTotal !== null && r.openQuoteTotal !== undefined)
       .map((r) => ({ id: `quote-${r.id}`, kind: 'Quote ready', text: `Your quote for ${r.roomNames} is ready: ${money.format(r.openQuoteTotal)}`, to: r.id })),
     ...owed.map((r) => {

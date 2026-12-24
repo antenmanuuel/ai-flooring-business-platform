@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -14,7 +15,7 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import jakarta.servlet.http.Cookie;
 
-/** Messages between a client and Anna on a project. */
+/** Messages between a client and Anna on a project, and clients editing their own details. */
 class ConversationApiTests extends ApiTestSupport {
 
 	private long requestId;
@@ -74,5 +75,21 @@ class ConversationApiTests extends ApiTestSupport {
 		insertActiveClient("Mallory", "mallory@example.com");
 		json(post("/api/client/requests/" + requestId + "/messages"), login("mallory@example.com", PASSWORD), "{\"body\":\"hi\"}")
 			.andExpect(status().isNotFound());
+	}
+
+	@Test
+	void clientsEditTheirOwnDetailsAndStayLoggedIn() throws Exception {
+		mvc.perform(get("/api/client/account").cookie(client)).andExpect(jsonPath("$.client.phone").value("3135550100"));
+		json(put("/api/client/account"), client, """
+				{"firstName":"Janet","lastName":"Tester","email":"janet@example.com","address":"9 Elm St","city":"Troy",
+				 "state":"MI","zipCode":"48083","country":"USA","phone":"(248) 555-0100"}""")
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.client.firstName").value("Janet"))
+			.andExpect(jsonPath("$.client.city").value("Troy"));
+		mvc.perform(get("/api/auth/me").cookie(client)).andExpect(jsonPath("$.client.email").value("janet@example.com"));
+		json(put("/api/client/account"), client, "{\"zipCode\":\"!\"}").andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.fields.zipCode").value("Enter a valid ZIP code."));
+		mvc.perform(put("/api/client/account").cookie(admin).contentType(MediaType.APPLICATION_JSON).content("{}"))
+			.andExpect(status().isForbidden());
 	}
 }

@@ -5,11 +5,14 @@ import static com.annajohnson.flooring.web.RequestBodies.readString;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -20,8 +23,10 @@ import com.annajohnson.flooring.auth.AuthInterceptor;
 import com.annajohnson.flooring.auth.JwtService;
 import com.annajohnson.flooring.auth.LoginAttemptLimiter;
 import com.annajohnson.flooring.auth.PasswordRules;
+import com.annajohnson.flooring.client.ClientDetails;
 import com.annajohnson.flooring.client.ClientRepository;
 import com.annajohnson.flooring.client.ClientRow;
+import com.annajohnson.flooring.client.PublicClient;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -43,6 +48,33 @@ public class ClientAccountController {
 		this.jwt = jwt;
 		this.authCookies = authCookies;
 		this.limiter = limiter;
+	}
+
+	/**
+	 * Body: { firstName, lastName, email, address, city, state, zipCode, country, phone }, checked like registration.
+	 * The client stays logged in. Returns the updated client (as /api/auth/me does).
+	 */
+	@PutMapping
+	public Map<String, PublicClient> updateDetails(@RequestAttribute(AuthInterceptor.CURRENT_CLIENT) ClientRow client,
+			@RequestBody(required = false) Map<String, Object> body) {
+		Map<String, String> errors = new LinkedHashMap<>();
+		ContactFields c = ContactFields.read(body, errors);
+		FormFields.check(errors);
+		try {
+			clients.updateContact(client.id(), c.firstName(), c.lastName(), c.email(), c.address(), c.city(), c.state(),
+					c.zipCode(), c.country(), c.phone());
+		}
+		catch (DuplicateKeyException ex) {
+			String message = "Another account already uses this email.";
+			throw new ApiException(HttpStatus.CONFLICT, message, Map.of("email", message));
+		}
+		return Map.of("client", PublicClient.from(clients.findById(client.id()).orElseThrow()));
+	}
+
+	/** The client's full contact details, for the form above. */
+	@GetMapping
+	public Map<String, ClientDetails> details(@RequestAttribute(AuthInterceptor.CURRENT_CLIENT) ClientRow client) {
+		return Map.of("client", clients.findClientDetails(client.id()).orElseThrow());
 	}
 
 	/**

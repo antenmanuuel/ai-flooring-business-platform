@@ -4,6 +4,7 @@ import api from '../../api/client'
 import QuoteBuilder from '../../components/admin/QuoteBuilder'
 import RequestSummary from '../../components/admin/RequestSummary'
 import MessageThread from '../../components/project/MessageThread'
+import PrintButton from '../../components/project/PrintButton'
 import QuoteView from '../../components/project/QuoteView'
 import StatusBadge from '../../components/project/StatusBadge'
 import {
@@ -144,16 +145,32 @@ function RequestDetail() {
       <section className="mt-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-serif text-2xl font-medium">Quotes</h2>
+          <div className="flex gap-2">
+            {latest && (
+              <PrintButton
+                label="Print quote"
+                title="Quote"
+                number={`R-${request.id}${latest.version > 1 ? ` · version ${latest.version}` : ''}`}
+                date={formatDate(latest.createdAt)}
+                recipient={{
+                  name: fullName(request.client),
+                  lines: [`Project address: ${request.serviceAddress}`, request.client.email, request.client.phone],
+                }}
+              >
+                <QuoteView quote={latest} client />
+              </PrintButton>
+            )}
           {open && !writing && (
-            <div className="flex gap-2">
+            <>
               <button type="button" onClick={() => setDeclining(!declining)} className={redButton}>
                 Decline request
               </button>
               <button type="button" onClick={() => setWriting(true)} className={plainButton}>
                 {latest ? 'Revise quote' : 'Write quote'}
               </button>
-            </div>
+            </>
           )}
+          </div>
         </div>
 
         {declining && <DeclineForm requestId={request.id} onDone={() => { setDeclining(false); setNotice('Request declined.'); load() }} />}

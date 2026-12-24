@@ -95,6 +95,21 @@ describe('ClientProject', () => {
     expect(screen.getByLabelText('New message')).toHaveValue('')
   })
 
+  it('prints the quote with the letterhead', async () => {
+    const print = vi.spyOn(window, 'print').mockImplementation(() => {})
+    renderProject()
+    await userEvent.click(await screen.findByRole('button', { name: 'Print quote' }))
+    expect(print).toHaveBeenCalled()
+    const printed = document.querySelector('.print-document')
+    expect(printed).toHaveTextContent('Anna Flooring')
+    expect(printed).toHaveTextContent('Prepared for')
+    expect(printed).toHaveTextContent('Project address: 4521 Woodward Ave')
+    expect(printed).toHaveTextContent('$1,144.80')
+    window.dispatchEvent(new Event('afterprint'))
+    expect(await screen.findByRole('button', { name: 'Print quote' })).toBeInTheDocument()
+    await vi.waitFor(() => expect(document.querySelector('.print-document')).toBeNull())
+  })
+
   it("shows Anna's reason when she declined", async () => {
     api.get.mockResolvedValue({ data: project({ request: { ...request, status: 'rejected', declineReason: 'Outside our area.' }, quotes: [] }) })
     renderProject()

@@ -7,7 +7,7 @@ import InvoiceDetail from './InvoiceDetail'
 
 vi.mock('../../api/client', () => ({ default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }))
 
-const invoice = { id: 5001, orderId: 3001, requestId: 1002, clientName: 'John Doe', amount: 1144.8, paid: 0, balance: 1144.8, status: 'unpaid', overdue: false, dueDate: null, payments: [] }
+const invoice = { id: 5001, orderId: 3001, requestId: 1002, clientName: 'John Doe', amount: 1144.8, paid: 0, balance: 1144.8, status: 'unpaid', overdue: false, dueDate: null, createdAt: '2026-12-01T15:00:00Z', payments: [] }
 const renderInvoice = () => renderPage(<InvoiceDetail />, { path: '/admin/bills/:id', route: '/admin/bills/5001', client: testAdmin })
 
 describe('InvoiceDetail', () => {

@@ -4,7 +4,9 @@ import api from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import RequestRoomsTable from '../components/RequestRoomsTable'
 import SiteHeader from '../components/SiteHeader'
+import InvoicePrint from '../components/project/InvoicePrint'
 import MessageThread from '../components/project/MessageThread'
+import PrintButton from '../components/project/PrintButton'
 import QuoteAnswer from '../components/project/QuoteAnswer'
 import QuoteView from '../components/project/QuoteView'
 import StatusBadge from '../components/project/StatusBadge'
@@ -56,11 +58,17 @@ function ClientProject() {
   if (!client) return <Navigate to="/login" replace state={{ from: location.pathname }} />
   if (client.role === 'admin') return <Navigate to="/admin" replace />
 
-  return <ProjectDetails />
+  return <ProjectDetails client={client} />
 }
 
+// "Prepared for" on printed quotes and invoices.
+const recipientOf = (client, request) => ({
+  name: `${client.firstName} ${client.lastName}`,
+  lines: [`Project address: ${request.serviceAddress}`, client.email, client.phone],
+})
+
 // One of the client's projects (GET /api/client/requests/:id): the request, Anna's quotes, the order and the invoice.
-function ProjectDetails() {
+function ProjectDetails({ client }) {
   const { id } = useParams()
   const location = useLocation()
   const [project, setProject] = useState(null)
@@ -160,7 +168,18 @@ function ProjectDetails() {
 
             {current && (
               <section className="mt-10">
-                <h2 className="font-serif text-2xl font-medium">Your quote</h2>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="font-serif text-2xl font-medium">Your quote</h2>
+                  <PrintButton
+                    label="Print quote"
+                    title="Quote"
+                    number={`R-${request.id}${current.version > 1 ? ` · version ${current.version}` : ''}`}
+                    date={formatDate(current.createdAt)}
+                    recipient={recipientOf(client, request)}
+                  >
+                    <QuoteView quote={current} client />
+                  </PrintButton>
+                </div>
                 <div className="mt-4">
                   <QuoteView quote={current} client />
                 </div>
@@ -196,7 +215,22 @@ function ProjectDetails() {
               </section>
             )}
 
-            {project.invoice && <InvoiceSection invoice={project.invoice} />}
+            {project.invoice && (
+              <InvoiceSection
+                invoice={project.invoice}
+                print={
+                  <PrintButton
+                    label="Print invoice"
+                    title="Invoice"
+                    number={`INV-${project.invoice.id}`}
+                    date={formatDate(project.invoice.createdAt)}
+                    recipient={recipientOf(client, request)}
+                  >
+                    <InvoicePrint invoice={project.invoice} quote={project.quotes.find((q) => q.status === 'accepted')} />
+                  </PrintButton>
+                }
+              />
+            )}
 
             <MessageThread messages={project.messages} viewer="client" otherName="Anna" onSend={sendMessage} />
 
@@ -269,12 +303,13 @@ function ProjectDetails() {
 }
 
 // The invoice: amount, what's paid and owed, the due date, and each payment Anna recorded.
-function InvoiceSection({ invoice }) {
+function InvoiceSection({ invoice, print }) {
   return (
     <section className="mt-10">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="font-serif text-2xl font-medium">Invoice INV-{invoice.id}</h2>
         <StatusBadge status={invoiceStatus[invoice.status]} />
+        <span className="ml-auto">{print}</span>
       </div>
       <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-4">
         <div>

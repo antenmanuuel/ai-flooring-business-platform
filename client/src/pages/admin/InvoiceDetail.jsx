@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import api from '../../api/client'
+import InvoicePrint from '../../components/project/InvoicePrint'
+import PrintButton from '../../components/project/PrintButton'
 import StatusBadge from '../../components/project/StatusBadge'
 import { errorMessage, formatDay, invoiceStatus, money, paymentMethodLabel, paymentMethods, todayIso } from '../../requestHelpers'
 import { darkButton, redButton } from './clientHelpers'
@@ -62,6 +64,19 @@ function InvoiceDetail() {
         <h1 className="font-serif text-4xl font-medium">INV-{invoice.id}</h1>
         <StatusBadge status={invoiceStatus[invoice.status]} />
         {invoice.overdue && <span className="text-sm font-medium text-red-700">Overdue</span>}
+        {open && (
+          <span className="ml-auto">
+            <PrintButton
+              label="Print invoice"
+              title="Invoice"
+              number={`INV-${invoice.id}`}
+              date={formatDay(invoice.createdAt.slice(0, 10))}
+              recipient={{ name: invoice.clientName, lines: [] }}
+            >
+              <InvoicePrint invoice={invoice} />
+            </PrintButton>
+          </span>
+        )}
       </div>
       <p className="mt-1 text-muted">
         {invoice.clientName} ·{' '}

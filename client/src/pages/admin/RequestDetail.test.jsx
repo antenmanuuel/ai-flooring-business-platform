@@ -87,6 +87,7 @@ describe('RequestDetail', () => {
     expect(screen.getByText('Installation Dec 10, 2026')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Open the invoice' })).toHaveAttribute('href', '/admin/bills/5001')
     expect(screen.queryByRole('button', { name: /(Write|Revise) quote/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Print quote' })).toBeInTheDocument()
   })
 
   it("marks the client's messages read and replies", async () => {

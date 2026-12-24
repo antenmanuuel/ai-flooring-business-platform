@@ -21,3 +21,19 @@ html {
 body {
   @apply bg-cream font-sans text-ink antialiased;
 }
+
+/* Printing a quote or invoice (components/project/PrintButton.jsx): only its document prints, never the app. */
+.print-document {
+  display: none;
+}
+@media print {
+  #root {
+    display: none;
+  }
+  .print-document {
+    display: block;
+  }
+  body {
+    background: white;
+  }
+}

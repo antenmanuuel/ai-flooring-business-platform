@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import api from '../../api/client'
 import { darkButton, formatDate, fullName, plainButton, redButton, statusBadge } from './clientHelpers'
-import ClientEditForm from '../../components/admin/ClientEditForm'
+import ContactDetailsForm from '../../components/ContactDetailsForm'
 import { errorMessage, requestStatus } from '../../requestHelpers'
 
 function Detail({ label, children }) {
@@ -170,8 +170,9 @@ function ClientDetail() {
           )}
         </div>
         {editing ? (
-          <ClientEditForm
+          <ContactDetailsForm
             client={client}
+            save={async (form) => (await api.put(`/admin/clients/${client.id}`, form)).data.client}
             onSaved={(updated) => {
               setClient(updated)
               setEditing(false)

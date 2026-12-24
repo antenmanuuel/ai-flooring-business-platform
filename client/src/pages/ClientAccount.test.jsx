@@ -5,7 +5,7 @@ import api from '../api/client'
 import { renderPage, testAdmin, testClient } from '../test/renderPage'
 import ClientAccount from './ClientAccount'
 
-vi.mock('../api/client', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
+vi.mock('../api/client', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }))
 
 const renderAccount = (client = testClient) => renderPage(<ClientAccount />, { path: '/client/account', client })
 
@@ -26,6 +26,36 @@ describe('ClientAccount', () => {
     expect(screen.getByText('John Doe')).toBeInTheDocument()
     expect(screen.getByText('john@demo.com')).toBeInTheDocument()
     expect(screen.getByText('Detroit, MI 48201')).toBeInTheDocument()
+  })
+
+  it('edits the details and updates the logged-in client', async () => {
+    const details = { ...testClient, phone: '3135550100', country: 'USA' }
+    api.get.mockResolvedValue({ data: { client: details } })
+    api.put.mockResolvedValue({ data: { client: { ...testClient, city: 'Troy' } } })
+    const updateClient = vi.fn()
+    renderPage(<ClientAccount />, { path: '/client/account', client: testClient, auth: { updateClient } })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Edit details' }))
+    const city = await screen.findByLabelText('City')
+    expect(screen.getByLabelText('Phone number')).toHaveValue('3135550100')
+    await userEvent.clear(city)
+    await userEvent.type(city, 'Troy')
+    await userEvent.click(screen.getByRole('button', { name: 'Save details' }))
+
+    expect(api.put).toHaveBeenCalledWith('/client/account', expect.objectContaining({ city: 'Troy', phone: '3135550100' }))
+    expect(updateClient).toHaveBeenCalledWith(expect.objectContaining({ city: 'Troy' }))
+    expect(await screen.findByText('Your details have been saved.')).toBeInTheDocument()
+  })
+
+  it('shows field errors from the server', async () => {
+    api.get.mockResolvedValue({ data: { client: testClient } })
+    api.put.mockRejectedValue({
+      response: { data: { error: 'Another account already uses this email.', fields: { email: 'Another account already uses this email.' } } },
+    })
+    renderAccount()
+    await userEvent.click(screen.getByRole('button', { name: 'Edit details' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Save details' }))
+    expect(await screen.findAllByText('Another account already uses this email.')).toHaveLength(2)
   })
 
   it('sends the admin to the admin dashboard', () => {

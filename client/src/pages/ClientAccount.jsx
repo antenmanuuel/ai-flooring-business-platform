@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, Navigate, useLocation } from 'react-router'
 import api from '../api/client'
 import { useAuth } from '../auth/AuthContext'
+import ContactDetailsForm from '../components/ContactDetailsForm'
 import FormField from '../components/FormField'
 import SiteHeader from '../components/SiteHeader'
 
@@ -39,6 +40,76 @@ function Detail({ label, children }) {
       <dt className="text-sm text-muted">{label}</dt>
       <dd className="mt-1">{children || '—'}</dd>
     </div>
+  )
+}
+
+// The client's contact details, with an "Edit" form (PUT /api/client/account). The full details (phone, country)
+// are fetched when editing starts; the saved client replaces the logged-in one, so the header updates too.
+function DetailsSection({ client }) {
+  const { updateClient } = useAuth()
+  const [details, setDetails] = useState(null)
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+
+  async function startEditing() {
+    setSaved(false)
+    setError('')
+    try {
+      const { data } = await api.get('/client/account')
+      setDetails(data.client)
+    } catch {
+      setError('Could not load your details. Please try again.')
+    }
+  }
+
+  const cityLine = [client.city, `${client.state ?? ''} ${client.zipCode ?? ''}`.trim()].filter(Boolean).join(', ')
+
+  return (
+    <>
+      <div className="mt-8 flex items-center justify-between gap-3">
+        <h2 className="font-serif text-2xl font-medium">Details</h2>
+        {!details && (
+          <button
+            type="button"
+            onClick={startEditing}
+            className="rounded-md border border-line bg-white px-3.5 py-2 text-sm hover:border-ink/30"
+          >
+            Edit details
+          </button>
+        )}
+      </div>
+      {saved && (
+        <p role="status" className="mt-4 rounded-md border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
+          Your details have been saved.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mt-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          {error}
+        </p>
+      )}
+      {details ? (
+        <ContactDetailsForm
+          client={details}
+          save={async (form) => (await api.put('/client/account', form)).data.client}
+          onSaved={(updated) => {
+            updateClient(updated)
+            setDetails(null)
+            setSaved(true)
+          }}
+          onCancel={() => setDetails(null)}
+        />
+      ) : (
+        <dl className="mt-4 grid gap-x-6 gap-y-4 sm:grid-cols-2">
+          <Detail label="Name">{`${client.firstName} ${client.lastName}`}</Detail>
+          <Detail label="Email">{client.email}</Detail>
+          <Detail label="Address">
+            {client.address}
+            {cityLine && <span className="block">{cityLine}</span>}
+          </Detail>
+        </dl>
+      )}
+    </>
   )
 }
 
@@ -92,8 +163,6 @@ function AccountDetails({ client }) {
     }
   }
 
-  const cityLine = [client.city, `${client.state ?? ''} ${client.zipCode ?? ''}`.trim()].filter(Boolean).join(', ')
-
   return (
     <div className="flex min-h-screen flex-col">
       <SiteHeader />
@@ -104,15 +173,7 @@ function AccountDetails({ client }) {
         </Link>
         <h1 className="mt-4 font-serif text-4xl font-medium tracking-tight">Your account</h1>
 
-        <h2 className="mt-8 font-serif text-2xl font-medium">Details</h2>
-        <dl className="mt-4 grid gap-x-6 gap-y-4 sm:grid-cols-2">
-          <Detail label="Name">{`${client.firstName} ${client.lastName}`}</Detail>
-          <Detail label="Email">{client.email}</Detail>
-          <Detail label="Address">
-            {client.address}
-            {cityLine && <span className="block">{cityLine}</span>}
-          </Detail>
-        </dl>
+        <DetailsSection client={client} />
 
         <h2 className="mt-10 font-serif text-2xl font-medium">Change password</h2>
         <p className="mt-1 text-sm text-muted">Changing your password logs you out on every other device.</p>

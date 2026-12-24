@@ -1,7 +1,6 @@
 import { useState } from 'react'
-import api from '../../api/client'
-import { errorMessage } from '../../requestHelpers'
-import { darkButton, plainButton } from '../../pages/admin/clientHelpers'
+import { errorMessage } from '../requestHelpers'
+import { darkButton, plainButton } from '../pages/admin/clientHelpers'
 
 const FIELDS = [
   ['firstName', 'First name'],
@@ -15,9 +14,10 @@ const FIELDS = [
   ['country', 'Country'],
 ]
 
-// Anna edits a client's contact details (PUT /api/admin/clients/:id), checked like registration. The client stays
-// logged in. Calls onSaved with the updated client.
-function ClientEditForm({ client, onSaved, onCancel }) {
+// A client's contact details, checked by the server like registration. Used when Anna edits a client or adds one
+// (a phone customer), and when clients edit their own. save(form) sends it and returns what onSaved receives;
+// `children` go above the buttons (e.g. Anna's "email them a link" checkbox).
+function ContactDetailsForm({ client = {}, save, onSaved, onCancel, submitLabel = 'Save details', children }) {
   const [form, setForm] = useState(() => Object.fromEntries(FIELDS.map(([name]) => [name, client[name] ?? ''])))
   const [errors, setErrors] = useState({})
   const [formError, setFormError] = useState('')
@@ -28,8 +28,7 @@ function ClientEditForm({ client, onSaved, onCancel }) {
     setSaving(true)
     setFormError('')
     try {
-      const { data } = await api.put(`/admin/clients/${client.id}`, form)
-      onSaved(data.client)
+      onSaved(await save(form))
     } catch (err) {
       setErrors(err.response?.data?.fields ?? {})
       setFormError(errorMessage(err, 'Could not save the changes.'))
@@ -39,7 +38,7 @@ function ClientEditForm({ client, onSaved, onCancel }) {
   }
 
   return (
-    <form onSubmit={submit} noValidate className="mt-4 grid gap-4 sm:grid-cols-2" aria-label="Edit contact details">
+    <form onSubmit={submit} noValidate className="mt-4 grid gap-4 sm:grid-cols-2" aria-label="Contact details">
       {FIELDS.map(([name, label]) => (
         <label key={name} className="text-sm font-medium">
           {label}
@@ -61,9 +60,10 @@ function ClientEditForm({ client, onSaved, onCancel }) {
           {formError}
         </p>
       )}
+      {children && <div className="sm:col-span-2">{children}</div>}
       <div className="flex gap-2 sm:col-span-2">
         <button type="submit" disabled={saving} className={`${darkButton} disabled:opacity-60`}>
-          {saving ? 'Saving…' : 'Save details'}
+          {saving ? 'Saving…' : submitLabel}
         </button>
         <button type="button" onClick={onCancel} className={plainButton}>
           Cancel
@@ -73,4 +73,4 @@ function ClientEditForm({ client, onSaved, onCancel }) {
   )
 }
 
-export default ClientEditForm
+export default ContactDetailsForm

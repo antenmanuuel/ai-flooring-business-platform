@@ -41,7 +41,13 @@ function AuthProvider({ children }) {
     }
   }, [])
 
-  const value = useMemo(() => ({ client, loading, login, logout }), [client, loading, login, logout])
+  // After the client edits their own details, so the header and forms show the new ones.
+  const updateClient = useCallback((updated) => setClient(updated), [])
+
+  const value = useMemo(
+    () => ({ client, loading, login, logout, updateClient }),
+    [client, loading, login, logout, updateClient],
+  )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

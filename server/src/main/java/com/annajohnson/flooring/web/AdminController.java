@@ -2,12 +2,14 @@ package com.annajohnson.flooring.web;
 
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.UUID;
 import java.util.Map;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -29,6 +31,7 @@ import com.annajohnson.flooring.client.ClientDetails;
 import com.annajohnson.flooring.client.ClientRepository;
 import com.annajohnson.flooring.client.ClientRow;
 import com.annajohnson.flooring.client.ClientSummary;
+import com.annajohnson.flooring.client.NewClient;
 import com.annajohnson.flooring.client.PendingSignup;
 import com.annajohnson.flooring.contact.ContactMessage;
 import com.annajohnson.flooring.contact.ContactRepository;
@@ -60,12 +63,13 @@ public class AdminController {
 	private final PasswordResetRepository resets;
 	private final PasswordResets resetLinks;
 	private final Emails emails;
+	private final BCryptPasswordEncoder passwords;
 	private final BusinessTime businessTime;
 
 	public AdminController(ClientRepository clients, RequestRepository requests, QuoteRepository quotes,
 			OrderRepository orders, InvoiceRepository invoices, MessageRepository messages, ContactRepository contacts,
 			PasswordResetRepository resets,
-			PasswordResets resetLinks, Emails emails, BusinessTime businessTime) {
+			PasswordResets resetLinks, Emails emails, BCryptPasswordEncoder passwords, BusinessTime businessTime) {
 		this.clients = clients;
 		this.requests = requests;
 		this.quotes = quotes;
@@ -76,6 +80,7 @@ public class AdminController {
 		this.resets = resets;
 		this.resetLinks = resetLinks;
 		this.emails = emails;
+		this.passwords = passwords;
 		this.businessTime = businessTime;
 	}
 
@@ -156,6 +161,32 @@ public class AdminController {
 			throw ApiException.notFound(CLIENT_NOT_FOUND);
 		}
 		return Map.of("client", clients.findClientDetails(clientId).orElseThrow());
+	}
+
+	/**
+	 * Body: { firstName, lastName, email, address, city, state, zipCode, country, phone, sendInvite? }. Adds a client
+	 * Anna is working with by phone: the account is active, with an unusable random password until the client picks
+	 * one. With sendInvite, they're emailed a link to do that (valid 7 days). Returns the new client.
+	 */
+	@PostMapping("/clients")
+	public ResponseEntity<Map<String, ClientDetails>> createClient(@RequestBody(required = false) Map<String, Object> body) {
+		Map<String, String> errors = new LinkedHashMap<>();
+		ContactFields c = ContactFields.read(body, errors);
+		FormFields.check(errors);
+		long clientId;
+		try {
+			clientId = clients.insertActive(new NewClient(c.firstName(), c.lastName(), c.email(), c.address(), c.city(),
+					c.state(), c.zipCode(), c.country(), c.phone(), passwords.encode(UUID.randomUUID().toString())));
+		}
+		catch (DuplicateKeyException ex) {
+			String message = "An account with this email already exists.";
+			throw new ApiException(HttpStatus.CONFLICT, message, Map.of("email", message));
+		}
+		if (body != null && Boolean.TRUE.equals(body.get("sendInvite"))) {
+			resetLinks.sendWelcome(resets.findRecipientById(clientId).orElseThrow());
+		}
+		return ResponseEntity.status(HttpStatus.CREATED)
+			.body(Map.of("client", clients.findClientDetails(clientId).orElseThrow()));
 	}
 
 	/** Emails the client a link to choose a new password (Anna never sees or sets passwords). */

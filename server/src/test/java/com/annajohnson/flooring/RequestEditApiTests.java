@@ -23,20 +23,21 @@ import com.jayway.jsonpath.JsonPath;
 
 import jakarta.servlet.http.Cookie;
 
-/** Changing a whole request (rooms and photos) before it's quoted. */
+/** Changing a whole request (rooms and photos) before it's quoted, and Anna adding phone customers and their requests. */
 class RequestEditApiTests extends ApiTestSupport {
 
 	@Value("${app.uploads-dir}")
 	private String uploadsDir;
 
 	private long productId;
+	private long clientId;
 	private Cookie client;
 	private Cookie admin;
 
 	@BeforeEach
 	void setUp() throws Exception {
 		productId = insertProduct("Natural White Oak", "7.50");
-		insertActiveClient("Jane", "jane@example.com");
+		clientId = insertActiveClient("Jane", "jane@example.com");
 		client = login("jane@example.com", PASSWORD);
 		admin = adminCookie();
 	}
@@ -122,5 +123,54 @@ class RequestEditApiTests extends ApiTestSupport {
 		mvc.perform(put("/api/client/requests/" + requestId, form("[" + room("Kitchen", "90") + "]", ""),
 				login("mallory@example.com", PASSWORD)))
 			.andExpect(status().isNotFound());
+	}
+
+	@Test
+	void annaAddsAPhoneCustomerAndSendsAnInvite() throws Exception {
+		String body = mvc.perform(post("/api/admin/clients").cookie(admin).contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{"firstName":"Walt","lastName":"Kowalski","email":"walt@example.com","address":"1 Main St","city":"Detroit",
+					 "state":"MI","zipCode":"48201","country":"USA","phone":"(313) 555-0199","sendInvite":true}"""))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.client.status").value("active"))
+			.andReturn()
+			.getResponse()
+			.getContentAsString();
+		long waltId = ((Number) JsonPath.read(body, "$.client.id")).longValue();
+		assertThat(mail.sent()).singleElement().satisfies(email -> {
+			assertThat(email.subject()).isEqualTo("Your Anna Flooring account");
+			assertThat(email.text()).contains("within 7 days");
+		});
+
+		// Walt picks his password with the link, then logs in.
+		String link = mail.sent().getLast().link("http://localhost:5173/reset-password#token=");
+		mvc.perform(post("/api/auth/reset-password").contentType(MediaType.APPLICATION_JSON)
+			.content("{\"token\":\"" + link.substring(link.indexOf("#token=") + 7) + "\",\"newPassword\":\"Walt12345\"}"))
+			.andExpect(status().isNoContent());
+		login("walt@example.com", "Walt12345");
+
+		// Anna sends a request for him.
+		MockMultipartHttpServletRequestBuilder request = multipart("/api/admin/clients/" + waltId + "/requests");
+		request.param("data", form("[" + room("Garage", "400") + "]", "")).cookie(admin);
+		mvc.perform(request).andExpect(status().isCreated());
+		mvc.perform(get("/api/client/requests").cookie(login("walt@example.com", "Walt12345")))
+			.andExpect(jsonPath("$.requests[0].roomNames").value("Garage"));
+	}
+
+	@Test
+	void addingAClientChecksTheDetailsAndTheEmail() throws Exception {
+		mvc.perform(post("/api/admin/clients").cookie(admin).contentType(MediaType.APPLICATION_JSON)
+			.content("{\"firstName\":\"\",\"email\":\"jane@example.com\"}"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.fields.firstName").value("First name is required."));
+		mvc.perform(post("/api/admin/clients").cookie(admin).contentType(MediaType.APPLICATION_JSON).content("""
+				{"firstName":"Jane","lastName":"Again","email":"jane@example.com","address":"1 Main St","city":"Detroit",
+				 "state":"MI","zipCode":"48201","country":"USA","phone":"3135550100"}"""))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.fields.email").value("An account with this email already exists."));
+		// Clients can't use these.
+		mvc.perform(post("/api/admin/clients").cookie(client).contentType(MediaType.APPLICATION_JSON).content("{}"))
+			.andExpect(status().isForbidden());
+		assertThat(clientId).isPositive();
 	}
 }

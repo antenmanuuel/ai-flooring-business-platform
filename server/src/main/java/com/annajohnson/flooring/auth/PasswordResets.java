@@ -24,6 +24,8 @@ import com.annajohnson.flooring.mail.Emails;
 public class PasswordResets {
 
 	public static final Duration LINK_LIFETIME = Duration.ofMinutes(30);
+	/** How long the link lasts for an account Anna created: long enough to notice the email. */
+	public static final Duration WELCOME_LINK_LIFETIME = Duration.ofDays(7);
 
 	private final PasswordResetRepository resets;
 	private final Emails emails;
@@ -39,10 +41,19 @@ public class PasswordResets {
 
 	/** Saves a new link for the client (replacing older ones) and emails it. */
 	public void sendLink(ResetRecipient client) {
+		emails.passwordReset(client.email(), client.firstName(), newLink(client, LINK_LIFETIME));
+	}
+
+	/** For an account Anna created (a phone customer): a link to choose their first password, valid 7 days. */
+	public void sendWelcome(ResetRecipient client) {
+		emails.accountCreated(client.email(), client.firstName(), newLink(client, WELCOME_LINK_LIFETIME));
+	}
+
+	private String newLink(ResetRecipient client, Duration lifetime) {
 		String token = newToken();
-		resets.replace(client.id(), hash(token), Instant.now().plus(LINK_LIFETIME));
+		resets.replace(client.id(), hash(token), Instant.now().plus(lifetime));
 		// In the fragment (#), which browsers never send to servers, so it can't end up in access logs.
-		emails.passwordReset(client.email(), client.firstName(), publicUrl + "/reset-password#token=" + token);
+		return publicUrl + "/reset-password#token=" + token;
 	}
 
 	/** 32 random bytes as URL-safe text (43 characters). */

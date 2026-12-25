@@ -165,6 +165,18 @@ public class Emails {
 				""".formatted(name, contact, quoted(message), publicUrl));
 	}
 
+	/** To a client whose account Anna created (a phone customer): a link to choose their password. */
+	public void accountCreated(String email, String firstName, String link) {
+		send(email, "Your " + BUSINESS + " account", """
+				Hi %s,
+
+				Anna created an account for you, so you can follow your project online: quotes, your
+				installation date and invoices. To choose your password, open this link within 7 days:
+
+				%s
+				""".formatted(firstName, link));
+	}
+
 	private static String quoted(String message) {
 		return message.lines().map(line -> "> " + line).reduce((a, b) -> a + "\n" + b).orElse("");
 	}

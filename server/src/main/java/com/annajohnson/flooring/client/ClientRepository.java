@@ -58,12 +58,17 @@ public class ClientRepository {
 
 	/** Inserts a new sign-up (role 'client', status 'pending' by default) and returns its id. */
 	public long insert(NewClient c) {
+		return insert(c, "pending");
+	}
+
+	private long insert(NewClient c, String status) {
 		KeyHolder keys = new GeneratedKeyHolder();
 		jdbc.sql("""
-				INSERT INTO Client (first_name, last_name, email, address, city, state, zip_code, country, phone, password_hash)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""")
+				INSERT INTO Client (first_name, last_name, email, address, city, state, zip_code, country, phone,
+				                    password_hash, status)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""")
 			.params(c.firstName(), c.lastName(), c.email(), c.address(), c.city(), c.state(), c.zipCode(),
-					c.country(), c.phone(), c.passwordHash())
+					c.country(), c.phone(), c.passwordHash(), status)
 			.update(keys);
 		return keys.getKey().longValue();
 	}
@@ -146,6 +151,14 @@ public class ClientRepository {
 				WHERE client_id = ? AND role = 'client'""")
 			.params(firstName, lastName, email, address, city, state, zipCode, country, phone, id)
 			.update() > 0;
+	}
+
+	/**
+	 * Creates an active client account for someone Anna added (a phone customer). Returns its id.
+	 * @throws org.springframework.dao.DuplicateKeyException if the email is already used
+	 */
+	public long insertActive(NewClient c) {
+		return insert(c, "active");
 	}
 
 	/** The admins' email addresses, for notifications (a client answered a quote, canceled a request). */

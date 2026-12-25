@@ -152,6 +152,19 @@ public class Emails {
 				""".formatted(clientName, requestId, quoted(message), publicUrl, requestId));
 	}
 
+	/** To Anna: a visitor used the contact form. */
+	public void contactMessage(String adminEmail, String name, String fromEmail, String phone, String message) {
+		String contact = fromEmail + (phone == null ? "" : ", " + phone);
+		send(adminEmail, "Website message from " + name, """
+				%s (%s) wrote from the contact form:
+
+				%s
+
+				Reply to them directly, then mark it handled:
+				%s/admin/inbox
+				""".formatted(name, contact, quoted(message), publicUrl));
+	}
+
 	private static String quoted(String message) {
 		return message.lines().map(line -> "> " + line).reduce((a, b) -> a + "\n" + b).orElse("");
 	}

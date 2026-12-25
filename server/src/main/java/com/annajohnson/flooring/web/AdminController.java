@@ -30,6 +30,8 @@ import com.annajohnson.flooring.client.ClientRepository;
 import com.annajohnson.flooring.client.ClientRow;
 import com.annajohnson.flooring.client.ClientSummary;
 import com.annajohnson.flooring.client.PendingSignup;
+import com.annajohnson.flooring.contact.ContactMessage;
+import com.annajohnson.flooring.contact.ContactRepository;
 import com.annajohnson.flooring.mail.Emails;
 import com.annajohnson.flooring.project.InvoiceRepository;
 import com.annajohnson.flooring.project.MessageRepository;
@@ -54,13 +56,14 @@ public class AdminController {
 	private final OrderRepository orders;
 	private final InvoiceRepository invoices;
 	private final MessageRepository messages;
+	private final ContactRepository contacts;
 	private final PasswordResetRepository resets;
 	private final PasswordResets resetLinks;
 	private final Emails emails;
 	private final BusinessTime businessTime;
 
 	public AdminController(ClientRepository clients, RequestRepository requests, QuoteRepository quotes,
-			OrderRepository orders, InvoiceRepository invoices, MessageRepository messages,
+			OrderRepository orders, InvoiceRepository invoices, MessageRepository messages, ContactRepository contacts,
 			PasswordResetRepository resets,
 			PasswordResets resetLinks, Emails emails, BusinessTime businessTime) {
 		this.clients = clients;
@@ -69,6 +72,7 @@ public class AdminController {
 		this.orders = orders;
 		this.invoices = invoices;
 		this.messages = messages;
+		this.contacts = contacts;
 		this.resets = resets;
 		this.resetLinks = resetLinks;
 		this.emails = emails;
@@ -85,9 +89,13 @@ public class AdminController {
 	public record MessageResponse(String message) {
 	}
 
-	/** Also lists what's waiting for Anna: sign-ups, requests without a first quote, and unread client messages. */
+	/**
+	 * Also lists what's waiting for Anna: sign-ups, requests without a first quote, projects with client messages
+	 * she hasn't read, and contact form messages she hasn't handled.
+	 */
 	public record OverviewResponse(String greeting, String firstName, Stats stats, List<PendingSignup> pendingSignups,
-			List<NewRequestNotice> newRequests, List<MessageRepository.Unread> unreadMessages) {
+			List<NewRequestNotice> newRequests, List<MessageRepository.Unread> unreadMessages,
+			List<ContactMessage> contactMessages) {
 	}
 
 	public record ClientResponse(ClientDetails client, List<RequestSummary> requests) {
@@ -107,7 +115,7 @@ public class AdminController {
 		List<NewRequestNotice> newRequests = requests.findPending();
 		Stats stats = new Stats(newRequests.size(), quotes.countSent(), orders.countActive(), invoices.countUnpaid());
 		return new OverviewResponse(greeting.greeting(), greeting.firstName(), stats, clients.findPendingSignups(),
-				newRequests, messages.findUnreadByAdmin());
+				newRequests, messages.findUnreadByAdmin(), contacts.findWaiting());
 	}
 
 	/** Every client account (admins are left out). */

@@ -3,6 +3,7 @@ package com.annajohnson.flooring;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -15,7 +16,7 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import jakarta.servlet.http.Cookie;
 
-/** Messages between a client and Anna on a project, and clients editing their own details. */
+/** Messages on a project, the contact form and Anna's inbox, and clients editing their own details. */
 class ConversationApiTests extends ApiTestSupport {
 
 	private long requestId;
@@ -75,6 +76,37 @@ class ConversationApiTests extends ApiTestSupport {
 		insertActiveClient("Mallory", "mallory@example.com");
 		json(post("/api/client/requests/" + requestId + "/messages"), login("mallory@example.com", PASSWORD), "{\"body\":\"hi\"}")
 			.andExpect(status().isNotFound());
+	}
+
+	@Test
+	void visitorsUseTheContactFormAndAnnaHandlesIt() throws Exception {
+		json(post("/api/contact"), null, "{\"name\":\"Pat\",\"email\":\"Pat@Example.com\",\"message\":\"Do you install in Toledo?\"}")
+			.andExpect(status().isAccepted())
+			.andExpect(jsonPath("$.message").value("Thanks! Anna will get back to you within one business day."));
+		assertThat(mail.sent()).singleElement().satisfies(email -> {
+			assertThat(email.to()).isEqualTo(ADMIN_EMAIL);
+			assertThat(email.subject()).isEqualTo("Website message from Pat");
+			assertThat(email.text()).contains("pat@example.com").contains("> Do you install in Toledo?");
+		});
+		String id = String.valueOf(jdbc.sql("SELECT message_id FROM ContactMessage").query(Long.class).single());
+		mvc.perform(get("/api/admin/overview").cookie(admin)).andExpect(jsonPath("$.contactMessages", hasSize(1)));
+		json(patch("/api/admin/inbox/" + id), admin, "{\"handled\":true}")
+			.andExpect(jsonPath("$.messages[0].handledAt").isNotEmpty());
+		mvc.perform(get("/api/admin/overview").cookie(admin)).andExpect(jsonPath("$.contactMessages", hasSize(0)));
+		json(patch("/api/admin/inbox/999999"), admin, "{\"handled\":true}").andExpect(status().isNotFound());
+	}
+
+	@Test
+	void theContactFormIsCheckedAndLimited() throws Exception {
+		json(post("/api/contact"), null, "{\"name\":\"\",\"email\":\"nope\",\"message\":\"\"}")
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.fields.name").value("Name is required."))
+			.andExpect(jsonPath("$.fields.email").value("Enter a valid email address."))
+			.andExpect(jsonPath("$.fields.message").value("Message is required."));
+		String ok = "{\"name\":\"Pat\",\"email\":\"pat@example.com\",\"message\":\"Hello\"}";
+		for (int i = 0; i < 5; i++) json(post("/api/contact"), null, ok).andExpect(status().isAccepted());
+		json(post("/api/contact"), null, ok).andExpect(status().isTooManyRequests())
+			.andExpect(jsonPath("$.error").value("You've sent several messages already. Please wait a few minutes, or call Anna."));
 	}
 
 	@Test

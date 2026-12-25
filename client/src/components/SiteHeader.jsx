@@ -40,6 +40,11 @@ function SiteHeader() {
   } else if (!loading) {
     nav = (
       <>
+        {pathname !== '/contact' && (
+          <Link to="/contact" className={`${plainLink} hidden sm:block`}>
+            Contact
+          </Link>
+        )}
         {pathname !== '/login' && (
           <Link to="/login" className={plainLink}>
             Log in
@@ -56,7 +61,7 @@ function SiteHeader() {
   }
 
   return (
-    <header className="mx-auto flex w-full max-w-5xl items-center justify-between px-4 py-5 sm:px-6">
+    <header className="mx-auto flex w-full max-w-5xl print:hidden items-center justify-between px-4 py-5 sm:px-6">
       <Link to="/" className="font-serif text-lg font-semibold tracking-tight">
         Anna <span className="text-copper">Flooring</span>
       </Link>

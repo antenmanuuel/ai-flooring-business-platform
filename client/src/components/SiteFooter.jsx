@@ -1,3 +1,4 @@
+import { Link } from 'react-router'
 import { business } from '../business'
 
 function SiteFooter() {
@@ -15,6 +16,10 @@ function SiteFooter() {
           </a>
           <span aria-hidden="true"> · </span>
           Serving {business.area}
+          <span aria-hidden="true"> · </span>
+          <Link to="/contact" className="underline-offset-2 hover:text-white hover:underline">
+            Contact us
+          </Link>
         </p>
       </div>
     </footer>

@@ -10,6 +10,7 @@ const sections = [
   { to: '/admin/bills', label: 'Bills' },
   { to: '/admin/products', label: 'Products' },
   { to: '/admin/clients', label: 'Clients' },
+  { to: '/admin/inbox', label: 'Inbox' },
   { to: '/admin/reports', label: 'Reports' },
 ]
 
@@ -34,7 +35,7 @@ function AdminLayout() {
 
   return (
     <div className="min-h-screen md:flex">
-      <aside className="flex flex-col border-line bg-cream px-4 py-6 md:sticky md:top-0 md:h-screen md:w-64 md:shrink-0 md:border-r">
+      <aside className="flex flex-col print:hidden border-line bg-cream px-4 py-6 md:sticky md:top-0 md:h-screen md:w-64 md:shrink-0 md:border-r">
         <Link to="/" className="px-2 font-serif text-xl leading-tight font-semibold">
           Anna
           <span className="block text-copper">Flooring</span>

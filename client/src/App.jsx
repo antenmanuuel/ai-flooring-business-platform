@@ -9,12 +9,14 @@ import Quotes from './pages/admin/Quotes'
 import Requests from './pages/admin/Requests'
 import Bills from './pages/admin/Bills'
 import InvoiceDetail from './pages/admin/InvoiceDetail'
+import Inbox from './pages/admin/Inbox'
 import Orders from './pages/admin/Orders'
 import Reports from './pages/admin/Reports'
 import RequestDetail from './pages/admin/RequestDetail'
 import ClientAccount from './pages/ClientAccount'
 import ClientDashboard from './pages/ClientDashboard'
 import ClientProject from './pages/ClientProject'
+import Contact from './pages/Contact'
 import EditRequest from './pages/EditRequest'
 import Overview from './pages/admin/Overview'
 import ForgotPassword from './pages/ForgotPassword'
@@ -39,6 +41,7 @@ function App() {
     <>
       <Routes>
         <Route path="/" element={<Home />} />
+        <Route path="/contact" element={<Contact />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
@@ -59,6 +62,7 @@ function App() {
           <Route path="orders" element={<Orders />} />
           <Route path="bills" element={<Bills />} />
           <Route path="bills/:id" element={<InvoiceDetail />} />
+          <Route path="inbox" element={<Inbox />} />
           <Route path="reports" element={<Reports />} />
         </Route>
         <Route path="*" element={<NotFound />} />

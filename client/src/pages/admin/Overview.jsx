@@ -39,6 +39,18 @@ function Overview() {
       text: `${fullName(request)} requested a quote (R-${request.id})`,
       to: '/admin/quotes',
     })),
+    ...(overview?.unreadMessages ?? []).map((thread) => ({
+      id: `messages-${thread.requestId}`,
+      kind: 'Message',
+      text: `${fullName(thread)} sent ${thread.count === 1 ? 'a message' : `${thread.count} messages`} about R-${thread.requestId}`,
+      to: `/admin/requests/${thread.requestId}`,
+    })),
+    ...(overview?.contactMessages ?? []).map((message) => ({
+      id: `contact-${message.id}`,
+      kind: 'Website',
+      text: `${message.name} wrote from the contact form`,
+      to: '/admin/inbox',
+    })),
     ...(overview?.pendingSignups ?? []).map((client) => ({
       id: `signup-${client.id}`,
       kind: 'Sign-up',

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import api from '../../api/client'
 import { renderPage, testAdmin } from '../../test/renderPage'
+import { todayIso } from '../../requestHelpers'
 import Orders from './Orders'
 
 vi.mock('../../api/client', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }))
@@ -34,5 +35,35 @@ describe('Orders', () => {
     await userEvent.click(within(card).getByRole('button', { name: 'Create invoice for $1,144.80' }))
     expect(api.post).toHaveBeenCalledWith('/admin/orders/3001/invoice', { dueDate: '' })
     expect(await within(card).findByRole('link', { name: 'INV-5001' })).toHaveAttribute('href', '/admin/bills/5001')
+  })
+
+  it('shows installations on the calendar and opens one from it', async () => {
+    const month = todayIso().slice(0, 7)
+    api.get.mockResolvedValue({
+      data: {
+        orders: [
+          { ...order, id: 3002, status: 'scheduled', installDate: `${month}-15`, clientName: 'Maria Garcia' },
+          { ...order, id: 3003, status: 'canceled', installDate: `${month}-16`, clientName: 'Gone Away' },
+          order,
+        ],
+      },
+    })
+    renderPage(<Orders />, { path: '/admin/orders', client: testAdmin })
+    await screen.findByText('O-3001')
+    await userEvent.click(screen.getByRole('button', { name: 'calendar' }))
+
+    const calendar = screen.getByRole('region', { name: 'Installation calendar' })
+    expect(within(calendar).getByText('1 day with installations')).toBeInTheDocument()
+    expect(within(screen.getByTestId(`day-${month}-15`)).getByRole('button', { name: 'O-3002 Maria Garcia' })).toBeInTheDocument()
+    expect(within(calendar).queryByText(/Gone Away/)).not.toBeInTheDocument()
+
+    await userEvent.click(within(calendar).getByRole('button', { name: 'Next month' }))
+    expect(within(calendar).getByText('No installations')).toBeInTheDocument()
+    await userEvent.click(within(calendar).getByRole('button', { name: 'Previous month' }))
+
+    await userEvent.click(within(calendar).getByRole('button', { name: 'O-3002 Maria Garcia' }))
+    expect(screen.queryByRole('region', { name: 'Installation calendar' })).not.toBeInTheDocument()
+    const card = screen.getByRole('article', { name: 'Order O-3002' })
+    expect(within(card).getByRole('button', { name: 'Close' })).toBeInTheDocument()
   })
 })

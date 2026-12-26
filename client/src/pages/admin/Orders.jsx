@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import api from '../../api/client'
+import OrderCalendar from '../../components/admin/OrderCalendar'
 import StatusBadge from '../../components/project/StatusBadge'
 import { errorMessage, formatDay, money, orderStatus } from '../../requestHelpers'
 import { darkButton, plainButton } from './clientHelpers'
@@ -14,6 +15,7 @@ function Orders() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [openId, setOpenId] = useState(null)
+  const [view, setView] = useState('list')
 
   useEffect(() => {
     api
@@ -25,9 +27,31 @@ function Orders() {
 
   const replace = (order) => setOrders((prev) => prev.map((o) => (o.id === order.id ? order : o)))
 
+  // From the calendar: back to the list with that order open.
+  function openFromCalendar(id) {
+    setView('list')
+    setOpenId(id)
+    requestAnimationFrame(() => document.getElementById(`order-${id}`)?.scrollIntoView?.({ block: 'center' }))
+  }
+
   return (
     <>
-      <h1 className="font-serif text-4xl font-medium">Orders</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-serif text-4xl font-medium">Orders</h1>
+        <div className="flex rounded-md border border-line bg-white p-0.5 text-sm" role="group" aria-label="View">
+          {['list', 'calendar'].map((v) => (
+            <button
+              key={v}
+              type="button"
+              aria-pressed={view === v}
+              onClick={() => setView(v)}
+              className={`rounded px-3 py-1.5 capitalize ${view === v ? 'bg-sand font-medium' : 'text-muted hover:text-ink'}`}
+            >
+              {v}
+            </button>
+          ))}
+        </div>
+      </div>
       <p className="mt-1 text-muted">Accepted quotes become orders. Open ones come first, soonest installation first.</p>
 
       {error && (
@@ -42,9 +66,15 @@ function Orders() {
         </p>
       )}
 
-      <div className="mt-6 space-y-3">
+      {view === 'calendar' && !loading && (
+        <div className="mt-6">
+          <OrderCalendar orders={orders} onOpen={openFromCalendar} />
+        </div>
+      )}
+
+      <div className={`mt-6 space-y-3 ${view === 'calendar' ? 'hidden' : ''}`}>
         {orders.map((order) => (
-          <article key={order.id} className="rounded-lg border border-line bg-cream" aria-label={`Order O-${order.id}`}>
+          <article key={order.id} id={`order-${order.id}`} className="rounded-lg border border-line bg-cream" aria-label={`Order O-${order.id}`}>
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
               <div>
                 <div className="flex flex-wrap items-center gap-3">

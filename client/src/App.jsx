@@ -10,6 +10,8 @@ import Requests from './pages/admin/Requests'
 import Bills from './pages/admin/Bills'
 import InvoiceDetail from './pages/admin/InvoiceDetail'
 import Inbox from './pages/admin/Inbox'
+import NewClient from './pages/admin/NewClient'
+import NewClientRequest from './pages/admin/NewClientRequest'
 import Orders from './pages/admin/Orders'
 import Reports from './pages/admin/Reports'
 import RequestDetail from './pages/admin/RequestDetail'
@@ -58,7 +60,9 @@ function App() {
           <Route path="requests" element={<Requests />} />
           <Route path="requests/:id" element={<RequestDetail />} />
           <Route path="quotes" element={<Quotes />} />
+          <Route path="clients/new" element={<NewClient />} />
           <Route path="clients/:id" element={<ClientDetail />} />
+          <Route path="clients/:id/request" element={<NewClientRequest />} />
           <Route path="orders" element={<Orders />} />
           <Route path="bills" element={<Bills />} />
           <Route path="bills/:id" element={<InvoiceDetail />} />

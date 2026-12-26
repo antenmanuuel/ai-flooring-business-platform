@@ -58,8 +58,13 @@ function Clients() {
 
   return (
     <>
-      <h1 className="font-serif text-4xl font-medium">Clients</h1>
-      <p className="mt-1 text-muted">Approve new sign-ups, disable or remove accounts.</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-serif text-4xl font-medium">Clients</h1>
+        <Link to="/admin/clients/new" className={darkButton}>
+          Add client
+        </Link>
+      </div>
+      <p className="mt-1 text-muted">Approve new sign-ups, add customers who call, disable or remove accounts.</p>
 
       <div className="mt-6 flex flex-wrap items-center gap-2">
         <input

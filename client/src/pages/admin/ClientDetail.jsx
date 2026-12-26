@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import api from '../../api/client'
 import { darkButton, formatDate, fullName, plainButton, redButton, statusBadge } from './clientHelpers'
 import ContactDetailsForm from '../../components/ContactDetailsForm'
@@ -17,11 +17,13 @@ function Detail({ label, children }) {
 function ClientDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
   const [client, setClient] = useState(null)
   const [requests, setRequests] = useState([])
   const [notFound, setNotFound] = useState(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  // A notice from the "Add a client" page, or from an action here.
+  const [notice, setNotice] = useState(location.state?.notice ?? '')
   const [editing, setEditing] = useState(false)
 
   useEffect(() => {
@@ -123,6 +125,11 @@ function ClientDetail() {
                 Decline
               </button>
             </>
+          )}
+          {client.status === 'active' && (
+            <Link to={`/admin/clients/${client.id}/request`} className={darkButton}>
+              New request
+            </Link>
           )}
           {client.status === 'active' && (
             <button type="button" className={plainButton} onClick={() => setStatus('disabled')}>

@@ -14,7 +14,7 @@ No. Catalog prices are material prices before installation. Your final price com
 An account lets you send quote requests and follow your projects on your dashboard. New accounts are approved by Anna before they can log in, to keep requests from real customers.
 
 ## Can I change or cancel a request?
-Yes, on the request's project page: "Edit details" while it's still under review, and "Cancel request" any time before you accept a quote. After you accept, call (313) 555-0142 and Anna will help.
+Yes, on the request's project page: "Change request" while it's still under review (address, dates, rooms, flooring and photos), and "Cancel request" any time before you accept a quote. After a quote arrives, ask for changes on the quote or send Anna a message on the project page; after you accept, message her or call (313) 555-0142.
 
 ## How do I contact Anna Flooring?
 Call (313) 555-0142, or send a quote request through your dashboard.

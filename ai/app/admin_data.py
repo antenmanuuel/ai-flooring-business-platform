@@ -77,13 +77,19 @@ def format_overview(o: dict) -> str:
     stats = o.get("stats", {})
     signups = ", ".join(f"{_name(s)} (C{s['id']})" for s in o.get("pendingSignups", [])) or "none"
     new = ", ".join(f"R-{r['id']} from {_name(r)}" for r in o.get("newRequests", [])) or "none"
+    unread = (
+        ", ".join(f"R-{m['requestId']} from {_name(m)} ({m['count']})" for m in o.get("unreadMessages", [])) or "none"
+    )
+    inbox = ", ".join(m["name"] for m in o.get("contactMessages", [])) or "none"
     return (
         "OVERVIEW\n"
         f"New requests waiting for a first quote: {stats.get('newRequests', 0)} ({new})\n"
         f"Quotes waiting for the client's answer: {stats.get('openQuotes', 0)}\n"
         f"Orders not yet completed: {stats.get('activeOrders', 0)}\n"
         f"Invoices with money still owed: {stats.get('unpaidBills', 0)}\n"
-        f"Sign-ups waiting for approval: {signups}"
+        f"Sign-ups waiting for approval: {signups}\n"
+        f"Projects with client messages Anna hasn't read: {unread}\n"
+        f"Contact form messages not yet handled (Inbox page): {inbox}"
     )
 
 

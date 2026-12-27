@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_api import parse_sse
 
-from app.admin_data import AdminAccessError, AdminDataSource
+from app.admin_data import AdminAccessError, AdminDataSource, format_overview
 from app.main import create_app
 from app.rag import AdminAssistant, Assistant
 
@@ -230,3 +230,16 @@ def test_admin_chat_refuses_clients(admin_client):
     admin_client.cookies.set("token", "client-token")
     response = admin_client.post("/api/assistant/admin/chat", json={"message": "Show me all clients"})
     assert response.status_code == 403 and response.json()["detail"] == "Admins only."
+
+
+def test_overview_lists_unread_messages_and_the_inbox():
+    text = format_overview(
+        {
+            "stats": {},
+            "unreadMessages": [{"requestId": 1004, "firstName": "Maria", "lastName": "Garcia", "count": 2}],
+            "contactMessages": [{"id": 7, "name": "Pat"}],
+        }
+    )
+    assert "Projects with client messages Anna hasn't read: R-1004 from Maria Garcia (2)" in text
+    assert "Contact form messages not yet handled (Inbox page): Pat" in text
+    assert "Sign-ups waiting for approval: none" in format_overview({"stats": {}})

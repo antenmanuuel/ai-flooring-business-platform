@@ -96,8 +96,12 @@ def format_client_requests(projects: list[dict], total: int | None = None) -> st
     return "\n".join(lines)
 
 
+MAX_MESSAGES = 3
+MAX_MESSAGE_CHARS = 300
+
+
 def format_project_progress(project: dict) -> list[str]:
-    """The latest quote with its lines, the installation, and the invoice."""
+    """The latest quote with its lines, the installation, the invoice, and the latest messages with Anna."""
     lines = []
     quotes = project.get("quotes") or []
     if quotes:
@@ -129,4 +133,11 @@ def format_project_progress(project: dict) -> list[str]:
             f"    invoice INV-{invoice['id']}: {_money(invoice['amount'])}, paid {_money(invoice['paid'])}, "
             f"left to pay {_money(invoice['balance'])}{due}{overdue}"
         )
+    messages = project.get("messages") or []
+    if messages:
+        lines.append(f"    messages with Anna: {len(messages)} (latest {min(len(messages), MAX_MESSAGES)} below)")
+        for m in messages[-MAX_MESSAGES:]:
+            who = "Anna" if m["author"] == "admin" else "the client"
+            body = " ".join(m["body"].split())[:MAX_MESSAGE_CHARS]
+            lines.append(f'      {_day(m.get("createdAt"))}, from {who}: "{body}"')
     return lines

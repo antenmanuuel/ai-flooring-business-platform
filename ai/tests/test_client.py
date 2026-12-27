@@ -121,6 +121,22 @@ def test_quote_installation_and_invoice_are_included():
     assert "invoice INV-5001: $1,144.80, paid $500.00, left to pay $644.80, due 2026-12-31 (overdue)" in text
 
 
+def test_format_shows_the_latest_messages_with_anna():
+    messages = [
+        {
+            "author": "client" if i % 2 else "admin",
+            "body": f"Message {i}\n  with   spaces",
+            "createdAt": f"2026-11-2{i}T15:00:00Z",
+        }
+        for i in range(1, 6)
+    ]
+    text = format_client_requests([{"request": {"id": 1002, "status": "pending", "rooms": []}, "messages": messages}])
+    assert "messages with Anna: 5 (latest 3 below)" in text
+    assert "Message 2" not in text
+    assert 'from Anna: "Message 4 with spaces"' in text
+    assert 'from the client: "Message 5 with spaces"' in text
+
+
 def test_snapshot_for_a_client_without_requests(source):
     assert "none yet" in asyncio.run(source.snapshot(EMPTY))
 

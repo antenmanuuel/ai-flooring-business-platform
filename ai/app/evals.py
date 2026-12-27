@@ -4,6 +4,8 @@
     uv run python -m app.evals --scores     also prints each question's best scores, for tuning the cutoffs
     uv run python -m app.evals --answers    also has Claude answer every question and a second model grade the
                                             answers; costs money (an estimate is shown first; add --yes to run)
+    uv run python -m app.evals --filters    also scores "production + filter": catalog questions with limits go
+                                            through the catalog filter (FILTER_MODEL; about a cent, asks first)
 
 Retrieval is compared across four setups, so the value of each step is visible:
     vector       ChromaDB similarity search only
@@ -13,6 +15,8 @@ Retrieval is compared across four setups, so the value of each step is visible:
 
 For questions the guides cover: hit rate (an expected source is among the passages given to Claude) and MRR
 (1/rank of the first expected source). For off-topic questions: how often the cutoff correctly returns nothing.
+For catalog questions with limits ("hardwood under $7"): filter violations, the share of products given to Claude
+that break the question's limits.
 The case types are explained in evals/README.md.
 """
 
@@ -28,6 +32,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from . import business
+from .catalog_search import FILTER_NOTE_SOURCE, CatalogFilter, CatalogFilterer, looks_like_catalog_question
 from .config import AI_DIR, Settings, get_settings, model_for
 from .knowledge import fetch_catalog, load_guides
 from .models import MODEL_PRICES, cost_of
@@ -48,6 +53,9 @@ class Case:
     expect: list[str] = field(default_factory=list)  # source prefixes, e.g. "guide:faq.md" or "catalog:"
     facts: list[str] = field(default_factory=list)  # what a good answer says (for the answer grader)
     history: list[dict] = field(default_factory=list)
+    # For catalog questions with limits: what every product shown must satisfy, as CatalogFilter fields
+    # (categories, max_price_per_sqft, min_price_per_sqft).
+    limits: dict = field(default_factory=dict)
 
     @property
     def answerable(self) -> bool:
@@ -73,9 +81,12 @@ def score_retrieval(retriever: HybridRetriever, cases: list[Case]) -> dict:
     cases_by_id = {c.id: c for c in cases}
     rows = []
     for case in cases:
-        hits = retriever.search(search_query(case))
+        # The filter's note isn't a source: only real passages count toward hits and precision.
+        hits = [h for h in retriever.search(search_query(case)) if h.source != FILTER_NOTE_SOURCE]
         sources = [h.source for h in hits]
         rank = first_match(sources, case.expect) if case.answerable else None
+        products = [h.document.metadata for h in hits if h.source.startswith("catalog:")]
+        limits = CatalogFilter(about_products=True, **case.limits) if case.limits else None
         rows.append(
             {
                 "id": case.id,
@@ -85,6 +96,8 @@ def score_retrieval(retriever: HybridRetriever, cases: list[Case]) -> dict:
                 "returned": len(hits),
                 "best_vector": max((h.vector for h in hits if h.vector is not None), default=None),
                 "best_rerank": max((h.rerank for h in hits if h.rerank is not None), default=None),
+                "products": len(products) if limits else None,
+                "violations": sum(not limits.matches(m) for m in products) if limits else None,
             }
         )
     answerable = [r for r in rows if r["type"] in ANSWERABLE]
@@ -107,8 +120,28 @@ def score_retrieval(retriever: HybridRetriever, cases: list[Case]) -> dict:
         "wrongly_rejected": _share(answerable, lambda r: r["returned"] == 0),
         "off_topic_rejected": _share(off_topic, lambda r: r["returned"] == 0),
         "unanswerable_rejected": _share(unanswerable, lambda r: r["returned"] == 0),
+        "filter_violations": _violations(rows),
         "rows": rows,
     }
+
+
+def _violations(rows: list[dict]) -> float | None:
+    """Of the products shown for questions with limits, the share that break them."""
+    shown = sum(r["products"] or 0 for r in rows)
+    return sum(r["violations"] or 0 for r in rows) / shown if shown else None
+
+
+class FilteredRetriever:
+    """The production retriever with the catalog filter in front, as the chat runs it. Records each call's usage."""
+
+    def __init__(self, retriever: HybridRetriever, filterer: CatalogFilterer):
+        self.retriever, self.filterer, self.usage = retriever, filterer, []
+
+    def search(self, query: str):
+        catalog_filter, usage = asyncio.run(self.filterer.analyze(query, self.retriever.catalog_categories()))
+        if usage:
+            self.usage.append(usage)
+        return self.retriever.search(query, catalog_filter)
 
 
 def _share(rows: list, test) -> float | None:
@@ -154,13 +187,14 @@ def print_retrieval(results: dict[str, dict]) -> None:
         return "  -  " if value is None else f"{value:5.0%}"
 
     print(
-        f"\n{'setup':<12} {'hit rate':>9} {'MRR':>6} {'precision':>10} {'wrongly rejected':>17} "
-        f"{'off-topic rejected':>19} {'unanswerable rejected':>22}"
+        f"\n{'setup':<20} {'hit rate':>9} {'MRR':>6} {'precision':>10} {'wrongly rejected':>17} "
+        f"{'off-topic rejected':>19} {'unanswerable rejected':>22} {'filter violations':>18}"
     )
     for name, r in results.items():
         print(
-            f"{name:<12} {pct(r['hit_rate']):>9} {r['mrr']:6.2f} {pct(r['precision']):>10} "
+            f"{name:<20} {pct(r['hit_rate']):>9} {r['mrr']:6.2f} {pct(r['precision']):>10} "
             f"{pct(r['wrongly_rejected']):>17} {pct(r['off_topic_rejected']):>19} {pct(r['unanswerable_rejected']):>22}"
+            f" {pct(r['filter_violations']):>18}"
         )
     production = results["production"]["rows"]
     misses = [r for r in production if r["type"] in ANSWERABLE and r["rank"] is None]
@@ -337,11 +371,32 @@ def print_answers(rows: list[dict]) -> None:
         )
 
 
+def filter_setup(settings: Settings, production: HybridRetriever, cases: list[Case], yes: bool):
+    """The production retriever behind the real catalog filter, after showing what it costs. None if declined."""
+    if not settings.anthropic_api_key:
+        print("\n--filters needs ANTHROPIC_API_KEY in ai/.env.")
+        return None
+    from .components import make_llm
+
+    calls = sum(looks_like_catalog_question(search_query(c)) for c in cases)
+    each = cost_of(settings.filter_model, {"input_tokens": 600, "output_tokens": 80}) or 0
+    print(
+        f"\n--filters calls {settings.filter_model} for {calls} questions that mention products or prices: "
+        f"about ${calls * each:.3f}."
+    )
+    if not yes and input("Run it? [y/N] ").strip().lower() != "y":
+        return None
+    return FilteredRetriever(
+        production, CatalogFilterer(make_llm(settings, settings.filter_model), settings.filter_model)
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--scores", action="store_true", help="print each question's best scores")
     parser.add_argument("--answers", action="store_true", help="also grade Claude's answers (paid)")
-    parser.add_argument("--yes", action="store_true", help="run --answers without asking")
+    parser.add_argument("--filters", action="store_true", help='also score "production + filter" (about a cent)')
+    parser.add_argument("--yes", action="store_true", help="run --answers or --filters without asking")
     parser.add_argument("--model", help="the model that answers in --answers (default: PUBLIC_MODEL or AI_MODEL)")
     args = parser.parse_args(argv)
 
@@ -353,7 +408,15 @@ def main(argv: list[str] | None = None) -> int:
         print("The catalog couldn't be loaded (is the server running?), so catalog questions are skipped.")
         cases = [c for c in cases if c.type != "catalog"]
     setups = retrievers(settings, store)
+    if args.filters:
+        filtered = filter_setup(settings, setups["production"], cases, args.yes)
+        if filtered is None:
+            return 1 if not settings.anthropic_api_key else 0
+        setups["production + filter"] = filtered
     results = {name: score_retrieval(r, cases) for name, r in setups.items()}
+    if args.filters:
+        cost = sum(cost_of(settings.filter_model, u) or 0 for u in setups["production + filter"].usage)
+        print(f"\nThe catalog filter made {len(setups['production + filter'].usage)} calls: ${cost:.4f}.")
     print_retrieval(results)
     if args.scores:
         print_scores(cases, setups["production"])

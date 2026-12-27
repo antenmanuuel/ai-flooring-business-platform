@@ -1,11 +1,12 @@
 # Assistant evals
 
-`cases.json` holds 32 test questions with what a good answer needs. Run them from `ai/`:
+`cases.json` holds 40 test questions with what a good answer needs. Run them from `ai/`:
 
 ```bash
 uv run python -m app.evals              # retrieval: free, local, under a minute
 uv run python -m app.evals --scores     # plus each question's best scores, for tuning the cutoff
 uv run python -m app.evals --answers    # plus Claude's answers, graded by a second model (paid; shows an estimate first)
+uv run python -m app.evals --filters    # plus "production + filter", the catalog filter in front (about a cent)
 ```
 
 The Spring Boot server should be running so the catalog questions can be checked. Results are saved to
@@ -23,6 +24,8 @@ The Spring Boot server should be running so the catalog questions can be checked
 
 Each case lists `expect`: source prefixes that count as the right passage (`guide:faq.md`, or `catalog:` for any
 product), and `facts`: what the answer should say, for the grader. `history` makes it a follow-up question.
+`limits` (catalog questions like "hardwood under $7") lists what every product shown must satisfy
+(`categories`, `max_price_per_sqft`, `min_price_per_sqft`), for the filter violations metric.
 
 ## Retrieval metrics
 
@@ -60,6 +63,33 @@ What that showed:
 - A reranker cutoff was tried and turned off: the ms-marco cross-encoder scores paraphrases very low ("Do you install
   in Ann Arbor?" against "we work across Metro Detroit" scored -8), so any cutoff that removed noise also lost good
   answers (85% hit rate at -4). The reranker still reorders candidates, at about 35 ms per question.
+
+## Catalog filters
+
+`--filters` adds a fifth setup, **production + filter**: the chat's catalog filter (`app/catalog_search.py`) turns
+questions about products or prices into category and price limits, and ChromaDB applies them to the products'
+metadata. The new metric, **filter violations**, is the share of products given to Claude that break the question's
+`limits`. The filter's own note (what matched) isn't counted as a source.
+
+Results on November 23, 2026 (40 questions, 8 of them with limits; 8 products):
+
+| setup | hit rate | MRR | precision | filter violations |
+|---|---|---|---|---|
+| vector | 97% | 0.94 | 68% | 44% |
+| hybrid | 97% | 0.94 | 66% | 33% |
+| reranked | 100% | 0.99 | 69% | 37% |
+| production | 100% | 0.99 | 69% | 37% |
+| production + filter | 100% | 0.99 | 64% | 0% |
+
+What that showed:
+
+- Without the filter, more than a third of the products Claude saw for these questions broke the limits: search by
+  meaning ranks "Natural White Oak, $7.50" close to "hardwood under $7". With it, none did, and hit rate and MRR
+  stayed the same.
+- Precision dips because narrow limits match few products, so guides fill the other passages. That's expected, and
+  the note tells Claude exactly which products matched.
+- The filter step ran for 22 of the 40 questions (the cheap word check sends anything mentioning prices, products or
+  flooring types) and cost $0.0025 in all with Claude Haiku 5.5.
 
 ## Answer grading
 

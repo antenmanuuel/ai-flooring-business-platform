@@ -1,8 +1,9 @@
 from langchain_core.documents import Document
 from test_telemetry import record
 
+from app.catalog_search import CatalogFilter
 from app.config import AI_DIR
-from app.evals import Case, estimate_cost, first_match, load_cases, score_retrieval
+from app.evals import Case, FilteredRetriever, estimate_cost, first_match, load_cases, score_retrieval
 from app.report import print_summary, summarize
 from app.retrieval import Hit
 from app.telemetry import QuestionLog
@@ -56,6 +57,51 @@ def test_retrieval_metrics():
     assert metrics["hit_rate"] == 0.5 and metrics["mrr"] == 0.25
     assert metrics["precision"] == 0.5 and metrics["wrongly_rejected"] == 0.5
     assert metrics["off_topic_rejected"] == 0.5 and metrics["unanswerable_rejected"] is None
+
+
+class ProductRetriever:
+    """Returns product passages with metadata, and records the catalog filter it was given."""
+
+    def __init__(self, products):
+        self.products, self.filters = products, []
+
+    def catalog_categories(self):
+        return ["Carpet", "Hardwood"]
+
+    def search(self, query, catalog_filter=None):
+        self.filters.append(catalog_filter)
+        hits = [Hit(Document("note", metadata={"source": "catalog:search"}))] if catalog_filter else []
+        for source, meta in self.products:
+            if catalog_filter is None or catalog_filter.matches(meta):
+                hits.append(Hit(Document("x", metadata={"source": source, **meta}), vector=0.8))
+        return hits
+
+
+PRODUCTS = [
+    ("catalog:2", {"kind": "catalog", "category": "Hardwood", "price_per_sqft": 7.5}),
+    ("catalog:9", {"kind": "catalog", "category": "Carpet", "price_per_sqft": 3.75}),
+]
+
+
+def test_filter_violations_count_products_that_break_the_limits():
+    case = Case("f", "catalog", "carpet under $5?", expect=["catalog:"], limits={"max_price_per_sqft": 5})
+    metrics = score_retrieval(ProductRetriever(PRODUCTS), [case])
+    assert metrics["filter_violations"] == 0.5  # the $7.50 hardwood broke the limit
+    assert metrics["rows"][0]["products"] == 2 and metrics["rows"][0]["violations"] == 1
+
+
+def test_the_filtered_setup_runs_the_filter_and_drops_its_note_from_the_sources():
+    class Filterer:
+        async def analyze(self, question, categories):
+            assert categories == ["Carpet", "Hardwood"]
+            return CatalogFilter(about_products=True, max_price_per_sqft=5), {"input_tokens": 1, "output_tokens": 1}
+
+    retriever = ProductRetriever(PRODUCTS)
+    filtered = FilteredRetriever(retriever, Filterer())
+    case = Case("f", "catalog", "carpet under $5?", expect=["catalog:"], limits={"max_price_per_sqft": 5})
+    metrics = score_retrieval(filtered, [case])
+    assert metrics["filter_violations"] == 0 and metrics["rows"][0]["sources"] == ["catalog:9"]
+    assert len(filtered.usage) == 1 and retriever.filters[0].max_price_per_sqft == 5
 
 
 def test_answer_cost_estimate_depends_on_the_model():

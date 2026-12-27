@@ -71,6 +71,11 @@ class Settings(BaseSettings):
     # as slow (about 1 s more). The client chat, whose prompt holds the client's data, always gets it.
     guard_public_answers: bool = False
 
+    # Catalog filters (app/catalog_search.py): questions that look like they're about products or prices are turned
+    # into limits (category, price per sq ft) by FILTER_MODEL, and ChromaDB applies them to the products' metadata.
+    catalog_filter: bool = True
+    filter_model: str = "claude-haiku-5-5"
+
     # Prompt caching: the fixed part of the system prompt (rules and live data) is cached by Claude for
     # 5 minutes, so follow-up questions cost less.
     prompt_cache: bool = True

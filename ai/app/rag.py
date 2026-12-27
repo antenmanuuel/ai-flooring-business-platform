@@ -19,6 +19,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from langchain_core.messages.ai import add_usage
 
 from . import business
+from .catalog_search import CatalogFilterer, looks_like_catalog_question
 from .guardrails import BLOCKED_ANSWER_REPLY, Guardrails, StreamScanner
 from .retrieval import HybridRetriever
 
@@ -139,8 +140,10 @@ class Assistant:
         cache_prompt: bool = True,
         model: str | None = None,
         guardrails: Guardrails | None = None,
+        catalog_filterer: CatalogFilterer | None = None,
     ):
         self.retriever = retriever
+        self.catalog_filterer = catalog_filterer
         self.llm = llm
         self.cache_prompt = cache_prompt
         self.model = model  # logged with each answer, for the cost estimate
@@ -185,8 +188,16 @@ class Assistant:
         """Yields ("hits", [Hit, ...]) and ("sources", [Source, ...]) once, then the answer as ("token", text), then
         ("usage", usage metadata or None). With guardrails it may also yield ("guardrail", label) when a check
         blocked something, ("replace", text) when a streamed answer had to be withdrawn, and ("guard_usage",
-        [(model, usage), ...]) for the cost of the guard calls."""
-        hits = await asyncio.to_thread(self.retriever.search, self.search_query(question, history))
+        [(model, usage), ...]) for the cost of the guard calls, and ("catalog_filter", (CatalogFilter or None,
+        (model, usage))) when the question was checked for catalog limits."""
+        query = self.search_query(question, history)
+        catalog_filter = None
+        if self.catalog_filterer is not None and looks_like_catalog_question(query):
+            categories = await asyncio.to_thread(self.retriever.catalog_categories)
+            catalog_filter, filter_usage = await self.catalog_filterer.analyze(query, categories)
+            if filter_usage is not None:
+                yield "catalog_filter", (catalog_filter, (self.catalog_filterer.model, filter_usage))
+        hits = await asyncio.to_thread(self.retriever.search, query, catalog_filter)
         context, sources = format_sources([h.document for h in hits])
         yield "hits", hits
         yield "sources", sources

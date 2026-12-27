@@ -34,7 +34,9 @@ CREATE TABLE IF NOT EXISTS question (
     cost_usd REAL,
     error TEXT,
     guardrail TEXT,                    -- the check that blocked something, e.g. answer:personal_info
-    guard_cost_usd REAL                -- what the guard checks cost
+    guard_cost_usd REAL,               -- what the guard checks cost
+    catalog_filter TEXT,               -- the catalog limits applied, e.g. "products in Hardwood priced at most $5.00"
+    filter_cost_usd REAL               -- what turning the question into those limits cost
 );
 CREATE INDEX IF NOT EXISTS question_created_at ON question (created_at);
 CREATE TABLE IF NOT EXISTS feedback (
@@ -71,7 +73,12 @@ class QuestionLog:
     def _add_missing_columns(self) -> None:
         """Logs created before a column existed get it added (SQLite's CREATE TABLE IF NOT EXISTS won't)."""
         existing = {row["name"] for row in self.db.execute("PRAGMA table_info(question)")}
-        for column, kind in (("guardrail", "TEXT"), ("guard_cost_usd", "REAL")):
+        for column, kind in (
+            ("guardrail", "TEXT"),
+            ("guard_cost_usd", "REAL"),
+            ("catalog_filter", "TEXT"),
+            ("filter_cost_usd", "REAL"),
+        ):
             if column not in existing:
                 self.db.execute(f"ALTER TABLE question ADD COLUMN {column} {kind}")
         self.db.commit()
@@ -94,6 +101,8 @@ class QuestionLog:
         error: str | None,
         guardrail: str | None = None,
         guard_usage: list[tuple[str, dict]] = (),
+        catalog_filter: str | None = None,
+        filter_usage: tuple[str, dict] | None = None,
     ) -> None:
         if not self.enabled:
             return
@@ -126,6 +135,8 @@ class QuestionLog:
             "error": error,
             "guardrail": guardrail,
             "guard_cost_usd": round(sum(cost_of(m, u) or 0 for m, u in guard_usage), 6) if guard_usage else None,
+            "catalog_filter": catalog_filter,
+            "filter_cost_usd": cost_of(*filter_usage) if filter_usage else None,
         }
         columns = ", ".join(row)
         placeholders = ", ".join(f":{name}" for name in row)

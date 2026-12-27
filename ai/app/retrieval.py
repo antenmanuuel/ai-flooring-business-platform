@@ -7,6 +7,8 @@
    scores how well it answers it; the best few are kept.
 5. If nothing is relevant enough, nothing is returned, and the assistant says it doesn't know instead of
    answering from loosely related text.
+6. With a catalog filter (app/catalog_search.py), products that don't match it are dropped, ChromaDB adds the
+   ones that do (a metadata-filtered search), and a note saying what matched comes first.
 """
 
 import math
@@ -16,6 +18,8 @@ from dataclasses import dataclass
 
 from langchain_core.documents import Document
 from langchain_core.vectorstores import VectorStore
+
+from .catalog_search import CatalogFilter, filter_note
 
 _WORD = re.compile(r"[a-z0-9]+")
 _STOPWORDS = frozenset(
@@ -186,7 +190,12 @@ class HybridRetriever:
             self._bm25, self._bm25_version = BM25(documents), version
         return self._bm25
 
-    def search(self, query: str) -> list[Hit]:
+    def catalog_categories(self) -> list[str]:
+        """The categories of the products in the index (for the catalog filter prompt)."""
+        metadatas = self.store.get(where={"kind": "catalog"}, include=["metadatas"])["metadatas"]
+        return sorted({m["category"] for m in metadatas if m and m.get("category")})
+
+    def search(self, query: str, catalog_filter: CatalogFilter | None = None) -> list[Hit]:
         hits: dict[tuple, Hit] = {}
 
         def hit_for(doc: Document) -> Hit:
@@ -209,9 +218,34 @@ class HybridRetriever:
         if best_vector < self.min_relevance:
             return []
 
+        note = None
+        if catalog_filter is not None:
+            # Products found by the filtered ChromaDB search join the candidates; products that break the
+            # filter leave them, whichever search found them.
+            filtered = self.store.similarity_search_with_relevance_scores(
+                query, k=self.candidates, filter=catalog_filter.where()
+            )
+            for rank, (doc, relevance) in enumerate(filtered):
+                hit = hit_for(doc)
+                hit.vector = relevance
+                hit.fused += 1 / (RRF_K + rank + 1)
+            hits = {key: h for key, h in hits.items() if catalog_filter.matches(h.document.metadata)}
+            matching = self.store.get(where=catalog_filter.where(), include=["metadatas"])["metadatas"]
+            catalog_size = len(self.store.get(where={"kind": "catalog"}, include=[])["ids"])
+            alternatives = []
+            if not matching and catalog_filter.categories:
+                in_categories = {"$and": [{"kind": "catalog"}, {"category": {"$in": catalog_filter.categories}}]}
+                alternatives = sorted(
+                    f"{m['title']} (${m['unit_price']:.2f} per {m['pricing_unit']})"
+                    for m in self.store.get(where=in_categories, include=["metadatas"])["metadatas"]
+                )
+            note = Hit(
+                filter_note(catalog_filter, sorted(m.get("title", "") for m in matching), catalog_size, alternatives)
+            )
+
         ranked = sorted(hits.values(), key=lambda h: h.fused, reverse=True)
         if self.reranker is None:
-            return ranked[: self.top_k]
+            return ([note] if note else []) + ranked[: self.top_k]
 
         scores = self.reranker.score(query, [h.document.page_content for h in ranked])
         for hit, score in zip(ranked, scores, strict=True):
@@ -219,4 +253,4 @@ class HybridRetriever:
         ranked.sort(key=lambda h: h.rerank, reverse=True)
         if self.min_rerank_score is not None:
             ranked = [h for h in ranked if h.rerank >= self.min_rerank_score]
-        return ranked[: self.top_k]
+        return ([note] if note else []) + ranked[: self.top_k]

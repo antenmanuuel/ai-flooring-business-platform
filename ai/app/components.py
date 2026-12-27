@@ -1,6 +1,7 @@
 """Builds the service's parts from the settings: the Claude models, the retriever, the guardrails, the question log
 and the three assistants."""
 
+from .catalog_search import CatalogFilterer
 from .config import Settings, model_for
 from .guardrails import Guardrails
 from .models import can_disable_thinking
@@ -52,6 +53,13 @@ def make_guardrails(settings: Settings) -> Guardrails | None:
     )
 
 
+def make_catalog_filterer(settings: Settings) -> CatalogFilterer | None:
+    """Turns catalog questions into ChromaDB metadata filters with LangChain structured output (FILTER_MODEL)."""
+    if not settings.catalog_filter:
+        return None
+    return CatalogFilterer(make_llm(settings, settings.filter_model), settings.filter_model)
+
+
 def make_question_log(settings: Settings) -> QuestionLog:
     return QuestionLog(settings.assistant_db, settings.log_question_text, settings.log_retention_days)
 
@@ -60,8 +68,11 @@ def make_assistants(settings: Settings, retriever: HybridRetriever) -> dict[str,
     """The public, client and admin assistants, each with its own model (PUBLIC_MODEL, CLIENT_MODEL, ADMIN_MODEL)
     and sharing the retriever and guardrails."""
     guardrails = make_guardrails(settings)
+    filterer = make_catalog_filterer(settings)
     assistants = {}
     for cls in (Assistant, ClientAssistant, AdminAssistant):
         model = model_for(settings, cls.name)
-        assistants[cls.name] = cls(retriever, make_llm(settings, model), settings.prompt_cache, model, guardrails)
+        assistants[cls.name] = cls(
+            retriever, make_llm(settings, model), settings.prompt_cache, model, guardrails, catalog_filterer=filterer
+        )
     return assistants

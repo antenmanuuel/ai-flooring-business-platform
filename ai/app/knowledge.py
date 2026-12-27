@@ -55,10 +55,31 @@ def product_to_document(product: dict) -> Document:
     ]
     if product.get("coveragePerBox"):
         lines.append(f"Coverage: {float(product['coveragePerBox']):g} sq ft per box")
-    return Document(
-        page_content="\n".join(lines),
-        metadata={"source": f"catalog:{product['productId']}", "title": product["name"], "section": "Catalog"},
-    )
+    price = float(product["unitPrice"])
+    metadata = {
+        "source": f"catalog:{product['productId']}",
+        "title": product["name"],
+        "section": "Catalog",
+        # For catalog filters (app/catalog_search.py): ChromaDB compares these, so "under $5" is exact.
+        "kind": "catalog",
+        "category": product["category"],
+        "unit_price": price,
+        "pricing_unit": unit,
+    }
+    per_sqft = price_per_sqft(price, unit, product.get("coveragePerBox"))
+    if per_sqft is not None:  # ChromaDB metadata can't hold None, so the key is left out
+        metadata["price_per_sqft"] = per_sqft
+    return Document(page_content="\n".join(lines), metadata=metadata)
+
+
+def price_per_sqft(price: float, unit: str, coverage_per_box) -> float | None:
+    """The material price per square foot: as is for sq ft products, the box price over its coverage for boxes,
+    and None for products sold per piece or roll (no fair comparison)."""
+    if unit == "sq ft":
+        return round(price, 2)
+    if unit == "box" and coverage_per_box and float(coverage_per_box) > 0:
+        return round(price / float(coverage_per_box), 2)
+    return None
 
 
 def fetch_catalog(catalog_url: str) -> list[Document] | None:

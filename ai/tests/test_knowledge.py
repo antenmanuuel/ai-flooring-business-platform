@@ -31,7 +31,22 @@ def test_product_becomes_a_quotable_document():
     assert "Product: Gray Plank" in doc.page_content
     assert "$40.00 per box (before installation)" in doc.page_content
     assert "20 sq ft per box" in doc.page_content
-    assert doc.metadata == {"source": "catalog:3", "title": "Gray Plank", "section": "Catalog"}
+    assert doc.metadata == {
+        "source": "catalog:3",
+        "title": "Gray Plank",
+        "section": "Catalog",
+        "kind": "catalog",
+        "category": "Vinyl plank",
+        "unit_price": 40.0,
+        "pricing_unit": "box",
+        "price_per_sqft": 2.0,  # $40 a box of 20 sq ft
+    }
+
+
+def test_products_sold_per_piece_have_no_price_per_sqft():
+    doc = product_to_document({**CATALOG[0], "unitPrice": 12, "pricingUnit": "piece"})
+    assert "price_per_sqft" not in doc.metadata
+    assert doc.metadata["unit_price"] == 12.0
 
 
 def test_unreachable_catalog_falls_back_to_guides_only():

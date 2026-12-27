@@ -36,6 +36,7 @@ async def events(question_log: QuestionLog, assistant: Assistant, question: str,
     started = time.monotonic()
     first_token_ms = None
     hits, usage, error, guardrail, guard_usage = [], None, None, None, []
+    catalog_filter, filter_usage = None, None
     try:
         async for kind, value in assistant.stream(question, history, data):
             if kind == "hits":
@@ -46,6 +47,8 @@ async def events(question_log: QuestionLog, assistant: Assistant, question: str,
                 guardrail = value
             elif kind == "guard_usage":
                 guard_usage = value
+            elif kind == "catalog_filter":
+                catalog_filter, filter_usage = value
             elif kind == "replace":
                 yield sse("replace", {"text": value})
             elif kind == "sources":
@@ -87,6 +90,8 @@ async def events(question_log: QuestionLog, assistant: Assistant, question: str,
                 error=error,
                 guardrail=guardrail,
                 guard_usage=guard_usage,
+                catalog_filter=catalog_filter.describe() if catalog_filter else None,
+                filter_usage=filter_usage,
             )
         except Exception:  # never let logging break a chat
             log.exception("Could not log the question")

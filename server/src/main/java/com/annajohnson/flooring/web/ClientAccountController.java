@@ -100,13 +100,14 @@ public class ClientAccountController {
 		}
 
 		String limitKey = "password:" + client.id();
-		limiter.check(limitKey, LoginAttemptLimiter.MAX_PER_ACCOUNT);
+		LoginAttemptLimiter.Attempt attempt = limiter.begin(
+				new LoginAttemptLimiter.Limit(limitKey, LoginAttemptLimiter.MAX_PER_ACCOUNT));
 		String hash = clients.findPasswordHash(client.id()).orElseThrow();
 		if (PasswordRules.tooLong(currentPassword) || !passwords.matches(currentPassword, hash)) {
-			limiter.recordFailure(limitKey);
 			String message = "Current password is incorrect.";
 			throw new ApiException(HttpStatus.BAD_REQUEST, message, Map.of("currentPassword", message));
 		}
+		limiter.succeeded(attempt);
 		limiter.reset(limitKey);
 
 		clients.updatePassword(client.id(), passwords.encode(newPassword));

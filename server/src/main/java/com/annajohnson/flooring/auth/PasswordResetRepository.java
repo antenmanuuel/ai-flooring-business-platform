@@ -63,6 +63,16 @@ public class PasswordResetRepository {
 			.optional();
 	}
 
+	/**
+	 * Uses up a link: deletes it if it's still there. Only one request can delete it, so of two requests sent with
+	 * the same link at the same moment, only the first may set a password.
+	 */
+	public boolean claim(long clientId, String tokenHash) {
+		return jdbc.sql("DELETE FROM PasswordReset WHERE client_id = ? AND token_hash = ?")
+			.params(clientId, tokenHash)
+			.update() == 1;
+	}
+
 	/** Removes every link for the client, e.g. once one has been used. */
 	public void deleteForClient(long clientId) {
 		jdbc.sql("DELETE FROM PasswordReset WHERE client_id = ?").param(clientId).update();

@@ -116,9 +116,12 @@ public class AuthController {
 		String ipKey = "ip:" + ip;
 		String emailKey = "email:" + email + "|ip:" + ip;
 		String accountKey = "email:" + email;
-		limiter.check(ipKey, LoginAttemptLimiter.MAX_PER_IP);
-		limiter.check(emailKey, LoginAttemptLimiter.MAX_PER_ACCOUNT);
-		limiter.check(accountKey, LoginAttemptLimiter.MAX_PER_ACCOUNT_ALL_IPS);
+		// Counted as a failure from the start (taken back below if the password is right), so parallel requests
+		// can't all get past the limit before any failure is recorded.
+		LoginAttemptLimiter.Attempt attempt = limiter.begin(
+				new LoginAttemptLimiter.Limit(ipKey, LoginAttemptLimiter.MAX_PER_IP),
+				new LoginAttemptLimiter.Limit(emailKey, LoginAttemptLimiter.MAX_PER_ACCOUNT),
+				new LoginAttemptLimiter.Limit(accountKey, LoginAttemptLimiter.MAX_PER_ACCOUNT_ALL_IPS));
 
 		Optional<LoginRow> row = clients.findLoginByEmail(email);
 		String hash = row.map(LoginRow::passwordHash).orElse(dummyHash);
@@ -133,13 +136,11 @@ public class AuthController {
 			passwordOk = false;
 		}
 		if (row.isEmpty() || !passwordOk) {
-			limiter.recordFailure(ipKey);
-			limiter.recordFailure(emailKey);
-			limiter.recordFailure(accountKey);
 			// Same message either way so the form doesn't reveal which emails have accounts.
 			throw new ApiException(HttpStatus.UNAUTHORIZED, "Incorrect email or password.");
 		}
 
+		limiter.succeeded(attempt);
 		limiter.reset(emailKey);
 
 		// Only checked after the password is right, so this doesn't reveal anything to strangers.

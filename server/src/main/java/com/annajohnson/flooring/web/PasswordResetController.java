@@ -108,6 +108,9 @@ public class PasswordResetController {
 		Optional<Long> owner = TOKEN_PATTERN.matcher(token).matches() ? resets.findClientForToken(PasswordResets.hash(token))
 				: Optional.empty();
 		long clientId = owner.orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, INVALID_LINK));
+		if (!resets.claim(clientId, PasswordResets.hash(token))) {
+			throw new ApiException(HttpStatus.BAD_REQUEST, INVALID_LINK); // used by another request just now
+		}
 
 		clients.updatePassword(clientId, passwords.encode(newPassword));
 		resets.deleteForClient(clientId);

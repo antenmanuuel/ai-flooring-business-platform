@@ -103,6 +103,8 @@ public class ProjectWorkflow {
 				: newDate != null ? newDate : order.installDate() == null ? null : LocalDate.parse(order.installDate());
 		String notes = newNotes != null ? (newNotes.isEmpty() ? null : newNotes) : order.notes();
 
+		// Moving an order back to unscheduled takes its date off, so a later edit can't schedule it again by itself.
+		if ("unscheduled".equals(newStatus)) date = null;
 		if (newStatus == null && "unscheduled".equals(status) && date != null) status = "scheduled";
 		if (newStatus == null && "scheduled".equals(status) && date == null) status = "unscheduled";
 		if ("scheduled".equals(status) && date == null) {
@@ -183,17 +185,22 @@ public class ProjectWorkflow {
 	 * with a message). Anna is emailed.
 	 */
 	@Transactional
-	public void answerQuote(long clientId, long requestId, String action, String message) {
+	public void answerQuote(long clientId, long requestId, long quoteId, String action, String message) {
 		RequestState request = lockForClient(clientId, requestId);
 		Quote quote = "quoted".equals(request.status()) ? quotes.findSent(requestId).orElse(null) : null;
 		if (quote == null) {
 			throw conflict("There's no quote waiting for your answer on this project.");
 		}
-		if (quote.validUntil() != null && LocalDate.parse(quote.validUntil()).isBefore(businessTime.today())) {
-			throw conflict("This quote has expired. Please ask Anna for a new one.");
+		// The answer is for the quote the client was looking at; if Anna has sent a newer one since, they see it first.
+		if (quote.id() != quoteId) {
+			throw conflict("Anna has sent a newer quote. Please look it over before answering.");
 		}
 		switch (action) {
 			case "accept" -> {
+				// An expired quote can't be accepted, but the client can still ask for a new one or decline it.
+				if (quote.validUntil() != null && LocalDate.parse(quote.validUntil()).isBefore(businessTime.today())) {
+					throw conflict("This quote has expired. Please ask Anna for a new one.");
+				}
 				quotes.respond(quote.id(), "accepted", message);
 				requests.setStatus(requestId, "accepted");
 				orders.insert(requestId, quote.id());

@@ -153,8 +153,9 @@ public class ClientRequestController {
 	}
 
 	/**
-	 * Body: { action: 'accept' | 'decline' | 'counter', message? }. The answer to the open quote; asking for changes
-	 * (counter) needs a message. Accepting creates the order. Anna is emailed.
+	 * Body: { quoteId, action: 'accept' | 'decline' | 'counter', message? }. The answer to the open quote, which must
+	 * be {@code quoteId} (409 if Anna has sent a newer one); asking for changes (counter) needs a message. Accepting
+	 * creates the order. Anna is emailed.
 	 */
 	@PostMapping("/{id}/answer")
 	public ResponseEntity<Void> answer(@RequestAttribute(AuthInterceptor.CURRENT_CLIENT) ClientRow client,
@@ -170,7 +171,11 @@ public class ClientRequestController {
 			errors.put("message", "Tell Anna what you'd like changed.");
 		}
 		FormFields.check(errors);
-		workflow.answerQuote(client.id(), PathIds.parse(id, NOT_FOUND), action, message);
+		long quoteId = FormFields.readId(b.get("quoteId"));
+		if (quoteId == 0) {
+			throw new ApiException(HttpStatus.BAD_REQUEST, "Which quote is this answer for?");
+		}
+		workflow.answerQuote(client.id(), PathIds.parse(id, NOT_FOUND), quoteId, action, message);
 		return ResponseEntity.noContent().build();
 	}
 

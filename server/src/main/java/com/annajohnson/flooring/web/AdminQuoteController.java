@@ -48,6 +48,8 @@ public class AdminQuoteController {
 	private static final BigDecimal MAX_QUANTITY = new BigDecimal("999999.99");
 	private static final BigDecimal MAX_PRICE = new BigDecimal("9999999.99");
 	private static final BigDecimal MAX_TAX_RATE = new BigDecimal("25");
+	/** The largest amount the database's money columns hold (DECIMAL(10,2)). */
+	static final BigDecimal MAX_AMOUNT = new BigDecimal("99999999.99");
 
 	private final RequestRepository requests;
 	private final QuoteRepository quotes;
@@ -141,6 +143,16 @@ public class AdminQuoteController {
 		FormFields.check(errors);
 
 		NewQuote quote = new NewQuote(message, validUntil, taxRate == null ? BigDecimal.ZERO : taxRate, items);
+		// Each line and the total must fit the money columns, or saving would fail with a database error.
+		for (int i = 0; i < items.size(); i++) {
+			if (items.get(i).amount().compareTo(MAX_AMOUNT) > 0) {
+				errors.put("items." + i + ".quantity", "This line comes to more than $99,999,999.99.");
+			}
+		}
+		if (errors.isEmpty() && quote.total().compareTo(MAX_AMOUNT) > 0) {
+			errors.put("items", "The quote total can't be more than $99,999,999.99.");
+		}
+		FormFields.check(errors);
 		long quoteId = workflow.sendQuote(requestId, quote);
 		return ResponseEntity.status(HttpStatus.CREATED).body(new CreatedResponse(quoteId));
 	}

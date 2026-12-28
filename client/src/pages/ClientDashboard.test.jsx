@@ -10,6 +10,7 @@ vi.mock('../api/client', () => ({ default: { get: vi.fn() } }))
 const base = { createdAt: '2026-11-01T12:00:00Z', roomCount: 1, totalArea: 200, openQuoteTotal: null, orderId: null, orderStatus: null, installDate: null, invoiceId: null, balanceDue: null, invoiceDueDate: null }
 const requests = [
   { ...base, id: 1015, status: 'quoted', roomNames: 'Basement', openQuoteTotal: 5228.06 },
+  { ...base, id: 1016, status: 'quoted', roomNames: 'Porch', openQuoteTotal: 900, openQuoteValidUntil: '2020-01-31' },
   { ...base, id: 1012, status: 'accepted', roomNames: 'Primary bedroom', orderId: 3005, orderStatus: 'scheduled', installDate: '2026-12-03', invoiceId: 5007, balanceDue: 2049.51, invoiceDueDate: '2026-12-17' },
   { ...base, id: 1007, status: 'accepted', roomNames: 'Bedrooms', orderId: 3002, orderStatus: 'completed', installDate: '2026-09-03', invoiceId: 5005, balanceDue: 2927.19, invoiceDueDate: '2026-10-05' },
   { ...base, id: 1005, status: 'accepted', roomNames: 'Living room, Hallway', orderId: 3001, orderStatus: 'completed', invoiceId: 5003, balanceDue: 0 },
@@ -45,6 +46,8 @@ describe('ClientDashboard', () => {
     expect(screen.getByText('$2,049.51 left to pay for Primary bedroom, due Dec 17, 2026')).toBeInTheDocument()
     expect(screen.getByText('Installation of your Primary bedroom on Dec 3, 2026')).toBeInTheDocument()
     expect(screen.getByText('Anna sent 2 messages about your Laundry room')).toBeInTheDocument()
+    expect(screen.getByText('Your quote for Porch has expired. Ask Anna for an updated one.')).toBeInTheDocument()
+    expect(screen.queryByText(/Your quote for Porch is ready/)).not.toBeInTheDocument()
   })
 
   it('shows orders and bills in their tabs, and filters completed projects', async () => {

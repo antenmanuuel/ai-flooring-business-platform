@@ -21,6 +21,12 @@ describe('quote draft', () => {
     expect(lines[1].unitPrice).toBe('')
   })
 
+  it('counts whole boxes, with waste, when the box coverage is known', () => {
+    const room = { name: 'Hallway', productName: 'Gray Plank', unitPrice: 40, pricingUnit: 'box', coveragePerBox: 20, area: 60 }
+    // 60 sq ft + 10% = 66 sq ft, at 20 sq ft a box: 4 boxes.
+    expect(draftFor({ rooms: [room] })[0]).toMatchObject({ quantity: '4', unit: 'box', description: 'Gray Plank for Hallway (incl. 10% for waste and cuts)' })
+  })
+
   it('adds 10% for waste without floating-point surprises', () => {
     expect(withWaste(100)).toBe(110) // 100 * 1.1 would round up to 111
     expect(withWaste(252)).toBe(278)

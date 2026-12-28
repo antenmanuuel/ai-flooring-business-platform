@@ -1,4 +1,4 @@
-import { formatDate, formatDay, money, quoteStatus } from '../../requestHelpers'
+import { formatDate, formatDay, isExpired, money, quoteStatus } from '../../requestHelpers'
 import StatusBadge from './StatusBadge'
 
 // One quote: its lines, totals, Anna's message, and the client's answer. Shared by Anna's request page and the
@@ -60,7 +60,9 @@ function QuoteView({ quote, client = false }) {
       </div>
 
       {quote.validUntil && quote.status === 'sent' && (
-        <p className="mt-3 text-xs text-muted">Valid until {formatDay(quote.validUntil)}.</p>
+        <p className={`mt-3 text-xs ${isExpired(quote) ? 'font-medium text-red-700' : 'text-muted'}`}>
+          {isExpired(quote) ? `Expired on ${formatDay(quote.validUntil)}.` : `Valid until ${formatDay(quote.validUntil)}.`}
+        </p>
       )}
       {quote.responseMessage && (
         <p className="mt-3 rounded-md bg-sand/50 px-3 py-2 text-sm">

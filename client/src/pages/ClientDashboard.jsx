@@ -26,6 +26,8 @@ const SOON_DAYS = 14
 
 // The numbers and reminders at the top, worked out from the client's projects.
 function summarize(requests, today) {
+  const withQuote = requests.filter((r) => r.openQuoteTotal !== null && r.openQuoteTotal !== undefined)
+  const expired = (r) => Boolean(r.openQuoteValidUntil) && r.openQuoteValidUntil < today
   const owed = requests.filter((r) => Number(r.balanceDue) > 0)
   const soon = new Date(`${today}T00:00:00Z`)
   soon.setUTCDate(soon.getUTCDate() + SOON_DAYS)
@@ -40,9 +42,12 @@ function summarize(requests, today) {
         text: `Anna sent ${r.unreadMessages === 1 ? 'a message' : `${r.unreadMessages} messages`} about your ${r.roomNames}`,
         to: r.id,
       })),
-    ...requests
-      .filter((r) => r.openQuoteTotal !== null && r.openQuoteTotal !== undefined)
+    ...withQuote
+      .filter((r) => !expired(r))
       .map((r) => ({ id: `quote-${r.id}`, kind: 'Quote ready', text: `Your quote for ${r.roomNames} is ready: ${money.format(r.openQuoteTotal)}`, to: r.id })),
+    ...withQuote
+      .filter(expired)
+      .map((r) => ({ id: `expired-${r.id}`, kind: 'Quote expired', text: `Your quote for ${r.roomNames} has expired. Ask Anna for an updated one.`, to: r.id })),
     ...owed.map((r) => {
       const overdue = r.invoiceDueDate && r.invoiceDueDate < today
       const due = r.invoiceDueDate ? `, ${overdue ? 'was due' : 'due'} ${formatDay(r.invoiceDueDate)}` : ''
@@ -55,7 +60,7 @@ function summarize(requests, today) {
 
   return {
     stats: [
-      { label: 'Quotes to review', value: requests.filter((r) => r.openQuoteTotal != null).length },
+      { label: 'Quotes to review', value: withQuote.filter((r) => !expired(r)).length },
       { label: 'Upcoming installations', value: requests.filter((r) => UPCOMING.includes(r.orderStatus)).length },
       { label: 'Balance due', value: money.format(owed.reduce((sum, r) => sum + Number(r.balanceDue), 0)) },
       { label: 'Completed projects', value: requests.filter((r) => r.orderStatus === 'completed').length },

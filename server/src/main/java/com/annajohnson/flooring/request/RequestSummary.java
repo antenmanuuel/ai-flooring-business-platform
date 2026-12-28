@@ -10,6 +10,6 @@ import java.time.Instant;
  * {@code unreadMessages}: Anna's messages the client hasn't seen.
  */
 public record RequestSummary(long id, String status, Instant createdAt, int roomCount, BigDecimal totalArea,
-		String roomNames, BigDecimal openQuoteTotal, Long orderId, String orderStatus, String installDate,
+		String roomNames, BigDecimal openQuoteTotal, String openQuoteValidUntil, Long orderId, String orderStatus, String installDate,
 		Long invoiceId, BigDecimal balanceDue, String invoiceDueDate, int unreadMessages) {
 }

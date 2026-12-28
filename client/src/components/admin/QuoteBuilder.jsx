@@ -80,6 +80,7 @@ function QuoteBuilder({ request, previousQuote, onSent, onCancel }) {
                         </option>
                       ))}
                     </select>
+                    {errorFor(index, 'kind') && <p className="mt-1 text-xs text-red-700">{errorFor(index, 'kind')}</p>}
                   </td>
                   <td className="pr-2 pb-2">
                     <input aria-label={`Line ${n} description`} className={cellClass(errorFor(index, 'description'))} value={item.description} onChange={(e) => update(item.key, 'description', e.target.value)} />
@@ -91,6 +92,7 @@ function QuoteBuilder({ request, previousQuote, onSent, onCancel }) {
                   </td>
                   <td className="w-24 pr-2 pb-2">
                     <input aria-label={`Line ${n} unit`} className={cellClass(errorFor(index, 'unit'))} value={item.unit} onChange={(e) => update(item.key, 'unit', e.target.value)} />
+                    {errorFor(index, 'unit') && <p className="mt-1 text-xs text-red-700">{errorFor(index, 'unit')}</p>}
                   </td>
                   <td className="w-28 pr-2 pb-2">
                     <input aria-label={`Line ${n} unit price`} type="number" min="0" step="0.01" className={cellClass(errorFor(index, 'unitPrice'))} value={item.unitPrice} onChange={(e) => update(item.key, 'unitPrice', e.target.value)} />
@@ -143,6 +145,7 @@ function QuoteBuilder({ request, previousQuote, onSent, onCancel }) {
       <label className="mt-4 block text-sm font-medium">
         Message to the client (optional)
         <textarea rows={2} className={`mt-1 ${cellClass(errors.message)}`} value={message} onChange={(e) => setMessage(e.target.value)} />
+        {errors.message && <span className="mt-1 block text-xs font-normal text-red-700">{errors.message}</span>}
       </label>
 
       {formError && (

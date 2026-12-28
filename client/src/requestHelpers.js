@@ -74,6 +74,9 @@ export const itemKinds = [
 ]
 
 // Today as yyyy-mm-dd in the browser's time zone (date inputs and their min/max).
+// A quote past its "valid until" date can't be accepted (the client can still ask for changes or decline it).
+export const isExpired = (quote) => Boolean(quote?.validUntil) && quote.validUntil < todayIso()
+
 export function todayIso() {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`

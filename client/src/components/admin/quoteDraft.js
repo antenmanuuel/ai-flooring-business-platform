@@ -24,11 +24,15 @@ export function draftFor(request, previousQuote) {
   for (const room of request.rooms) {
     const area = Number(room.area)
     const perSqFt = room.pricingUnit === 'sq ft'
+    // Boxes: enough to cover the area plus waste, rounded up to whole boxes.
+    const coverage = Number(room.coveragePerBox)
+    const perBox = room.pricingUnit === 'box' && coverage > 0
+    const withAllowance = perSqFt || perBox
     lines.push(
       line({
         kind: 'material',
-        description: `${room.productName} for ${room.name}${perSqFt ? ' (incl. 10% for waste and cuts)' : ''}`,
-        quantity: perSqFt ? String(withWaste(area)) : '1',
+        description: `${room.productName} for ${room.name}${withAllowance ? ' (incl. 10% for waste and cuts)' : ''}`,
+        quantity: perSqFt ? String(withWaste(area)) : perBox ? String(Math.ceil(withWaste(area) / coverage)) : '1',
         unit: room.pricingUnit,
         unitPrice: String(room.unitPrice),
       }),

@@ -36,7 +36,7 @@ describe('ClientProject', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Accept quote' }))
     expect(window.confirm).toHaveBeenCalledWith('Accept this quote for $1,144.80?')
-    expect(api.post).toHaveBeenCalledWith('/client/requests/1002/answer', { action: 'accept', message: '' })
+    expect(api.post).toHaveBeenCalledWith('/client/requests/1002/answer', { quoteId: 9, action: 'accept', message: '' })
     expect(await screen.findByRole('status')).toHaveTextContent('Thank you! Anna has been told')
   })
 
@@ -45,7 +45,11 @@ describe('ClientProject', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Ask for changes' }))
     await userEvent.type(screen.getByLabelText('What would you like changed?'), 'Skip the hallway')
     await userEvent.click(screen.getByRole('button', { name: 'Send to Anna' }))
-    expect(api.post).toHaveBeenCalledWith('/client/requests/1002/answer', { action: 'counter', message: 'Skip the hallway' })
+    expect(api.post).toHaveBeenCalledWith('/client/requests/1002/answer', {
+      quoteId: 9,
+      action: 'counter',
+      message: 'Skip the hallway',
+    })
   })
 
   it('shows the installation date and the invoice with payments', async () => {
@@ -108,6 +112,18 @@ describe('ClientProject', () => {
     window.dispatchEvent(new Event('afterprint'))
     expect(await screen.findByRole('button', { name: 'Print quote' })).toBeInTheDocument()
     await vi.waitFor(() => expect(document.querySelector('.print-document')).toBeNull())
+  })
+
+  it('offers only changes or decline for an expired quote', async () => {
+    api.get.mockResolvedValue({ data: project({ quotes: [quote({ validUntil: '2020-01-31' })] }) })
+    renderProject()
+    expect(await screen.findByText('Expired on Jan 31, 2020.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Accept quote' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Ask for an updated quote' }))
+    await userEvent.type(screen.getByLabelText('What would you like changed?'), 'New prices please')
+    // Switching to decline starts a fresh message, so the request isn't sent as a decline reason.
+    await userEvent.click(screen.getByRole('button', { name: 'Decline' }))
+    expect(screen.getByLabelText('Reason (optional)')).toHaveValue('')
   })
 
   it("shows Anna's reason when she declined", async () => {

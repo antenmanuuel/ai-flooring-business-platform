@@ -51,9 +51,19 @@ class ProjectApiTests extends ApiTestSupport {
 		return send("POST", "/api/admin/requests/" + requestId + "/quotes", admin, body);
 	}
 
+	/** The newest quote on the request (what the client's page shows), or 0 if there's none. */
+	private long latestQuoteId() {
+		Long id = jdbc.sql("SELECT MAX(quote_id) FROM Quote WHERE request_id = ?").param(requestId).query(Long.class).single();
+		return id == null ? 0 : id;
+	}
+
 	private ResultActions answer(String action, String message) throws Exception {
-		String body = message == null ? "{\"action\":\"" + action + "\"}"
-				: "{\"action\":\"" + action + "\",\"message\":\"" + message + "\"}";
+		return answer(latestQuoteId(), action, message);
+	}
+
+	private ResultActions answer(long quoteId, String action, String message) throws Exception {
+		String body = "{\"quoteId\":" + quoteId + ",\"action\":\"" + action + "\""
+				+ (message == null ? "" : ",\"message\":\"" + message + "\"") + "}";
 		return send("POST", "/api/client/requests/" + requestId + "/answer", client, body);
 	}
 
@@ -154,11 +164,41 @@ class ProjectApiTests extends ApiTestSupport {
 	}
 
 	@Test
-	void anExpiredQuoteCantBeAccepted() throws Exception {
+	void anExpiredQuoteCantBeAcceptedButCanBeChanged() throws Exception {
 		sendQuote(QUOTE);
-		jdbc.sql("UPDATE Quote SET valid_until = ?").param(LocalDate.now().minusDays(3)).update();
+		LocalDate expired = LocalDate.now().minusDays(3);
+		jdbc.sql("UPDATE Quote SET valid_until = ?").param(expired).update();
+		mvc.perform(get("/api/client/requests").cookie(client))
+			.andExpect(jsonPath("$.requests[0].openQuoteValidUntil").value(expired.toString()));
 		answer("accept", null).andExpect(status().isConflict())
 			.andExpect(jsonPath("$.error").value("This quote has expired. Please ask Anna for a new one."));
+		// Asking for a new one still works.
+		answer("counter", "Could you update the prices?").andExpect(status().isNoContent());
+	}
+
+	@Test
+	void anAnswerIsForTheQuoteTheClientSaw() throws Exception {
+		sendQuote(QUOTE);
+		long seen = latestQuoteId();
+		sendQuote(QUOTE.replace("\"6\",\"unit\":\"hour\"", "\"9\",\"unit\":\"hour\"")); // Anna revises it meanwhile
+		answer(seen, "accept", null).andExpect(status().isConflict())
+			.andExpect(jsonPath("$.error").value("Anna has sent a newer quote. Please look it over before answering."));
+		clientProject().andExpect(jsonPath("$.request.status").value("quoted"));
+		send("POST", "/api/client/requests/" + requestId + "/answer", client, "{\"action\":\"accept\"}")
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.error").value("Which quote is this answer for?"));
+		answer("accept", null).andExpect(status().isNoContent());
+	}
+
+	@Test
+	void quoteAmountsMustFitTheDatabase() throws Exception {
+		String huge = """
+				{"taxRate":"0","items":[{"kind":"other","description":"Big","quantity":"999999","unit":"job","unitPrice":"9999999"}]}""";
+		sendQuote(huge).andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.fields['items.0.quantity']").value("This line comes to more than $99,999,999.99."));
+		String line = "{\"kind\":\"other\",\"description\":\"Big\",\"quantity\":\"600\",\"unit\":\"job\",\"unitPrice\":\"100000\"}";
+		sendQuote("{\"taxRate\":\"0\",\"items\":[" + line + "," + line + "]}").andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.fields.items").value("The quote total can't be more than $99,999,999.99."));
 	}
 
 	@Test
@@ -166,14 +206,15 @@ class ProjectApiTests extends ApiTestSupport {
 		sendQuote(QUOTE);
 		insertActiveClient("Mallory", "mallory@example.com");
 		Cookie other = login("mallory@example.com", PASSWORD);
-		send("POST", "/api/client/requests/" + requestId + "/answer", other, "{\"action\":\"accept\"}")
+		send("POST", "/api/client/requests/" + requestId + "/answer", other,
+				"{\"quoteId\":" + latestQuoteId() + ",\"action\":\"accept\"}")
 			.andExpect(status().isNotFound());
 		answer("approve", null).andExpect(status().isBadRequest());
 		// No quote yet on a new request.
 		long fresh = insertRequest(jdbc.sql("SELECT client_id FROM Client WHERE email = 'jane@example.com'")
 			.query(Long.class)
 			.single(), insertProduct("Tile", "4"));
-		send("POST", "/api/client/requests/" + fresh + "/answer", client, "{\"action\":\"accept\"}")
+		send("POST", "/api/client/requests/" + fresh + "/answer", client, "{\"quoteId\":1,\"action\":\"accept\"}")
 			.andExpect(status().isConflict());
 		// Clients can't send quotes.
 		send("POST", "/api/admin/requests/" + requestId + "/quotes", client, QUOTE).andExpect(status().isForbidden());

@@ -30,7 +30,7 @@ public class RequestRepository {
 	private static final String ROOM_QUERY = """
 			SELECT rr.room_id, rr.request_id, rr.name, rr.product_id, rr.length_ft, rr.width_ft, rr.area_sqft,
 			       rr.current_flooring, rr.remove_existing, rr.pattern,
-			       p.name AS product_name, p.unit_price, p.pricing_unit
+			       p.name AS product_name, p.unit_price, p.pricing_unit, p.coverage_per_box
 			FROM RequestRoom rr
 			JOIN Product p ON p.product_id = rr.product_id
 			""";
@@ -39,6 +39,8 @@ public class RequestRepository {
 	private static final String SUMMARY_QUERY = """
 			SELECT r.request_id, r.status, r.created_at, rooms.room_count, rooms.total_area, rooms.room_names,
 			       (SELECT q.total FROM Quote q WHERE q.request_id = r.request_id AND q.status = 'sent') AS open_quote_total,
+			       (SELECT DATE_FORMAT(q.valid_until, '%Y-%m-%d') FROM Quote q
+			        WHERE q.request_id = r.request_id AND q.status = 'sent') AS open_quote_valid_until,
 			       o.order_id, o.status AS order_status, DATE_FORMAT(o.install_date, '%Y-%m-%d') AS install_date,
 			       i.invoice_id, i.amount - COALESCE(pay.paid, 0) AS balance_due,
 			       DATE_FORMAT(i.due_date, '%Y-%m-%d') AS invoice_due_date,
@@ -100,7 +102,7 @@ public class RequestRepository {
 			.param(clientId)
 			.query((rs, n) -> new RequestSummary(rs.getLong("request_id"), rs.getString("status"),
 					rs.getTimestamp("created_at").toInstant(), rs.getInt("room_count"), rs.getBigDecimal("total_area"),
-					rs.getString("room_names"), rs.getBigDecimal("open_quote_total"), nullableLong(rs, "order_id"),
+					rs.getString("room_names"), rs.getBigDecimal("open_quote_total"), rs.getString("open_quote_valid_until"), nullableLong(rs, "order_id"),
 					rs.getString("order_status"), rs.getString("install_date"), nullableLong(rs, "invoice_id"),
 					rs.getBigDecimal("balance_due"), rs.getString("invoice_due_date"), rs.getInt("unread_messages")))
 			.list();
@@ -286,7 +288,8 @@ public class RequestRepository {
 
 	private static RequestRoom mapRoom(ResultSet rs, int rowNum) throws SQLException {
 		return new RequestRoom(rs.getLong("room_id"), rs.getString("name"), rs.getLong("product_id"), rs.getString("product_name"),
-				rs.getBigDecimal("unit_price"), rs.getString("pricing_unit"), rs.getBigDecimal("length_ft"),
+				rs.getBigDecimal("unit_price"), rs.getString("pricing_unit"), rs.getBigDecimal("coverage_per_box"),
+				rs.getBigDecimal("length_ft"),
 				rs.getBigDecimal("width_ft"), rs.getBigDecimal("area_sqft"), rs.getString("current_flooring"),
 				rs.getBoolean("remove_existing"), rs.getString("pattern"));
 	}

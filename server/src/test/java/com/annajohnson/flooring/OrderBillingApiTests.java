@@ -38,7 +38,9 @@ class OrderBillingApiTests extends ApiTestSupport {
 		client = login("jane@example.com", PASSWORD);
 		json(post("/api/admin/requests/" + requestId + "/quotes"), admin, ProjectApiTests.QUOTE)
 			.andExpect(status().isCreated());
-		json(post("/api/client/requests/" + requestId + "/answer"), client, "{\"action\":\"accept\"}")
+		long quoteId = jdbc.sql("SELECT quote_id FROM Quote WHERE request_id = ?").param(requestId).query(Long.class).single();
+		json(post("/api/client/requests/" + requestId + "/answer"), client,
+				"{\"quoteId\":" + quoteId + ",\"action\":\"accept\"}")
 			.andExpect(status().isNoContent());
 		orderId = jdbc.sql("SELECT order_id FROM WorkOrder WHERE request_id = ?").param(requestId).query(Long.class).single();
 		mail.clear();
@@ -109,6 +111,12 @@ class OrderBillingApiTests extends ApiTestSupport {
 		updateOrder("{\"installDate\":\"\"}").andExpect(jsonPath("$.order.status").value("unscheduled"))
 			.andExpect(jsonPath("$.order.installDate").value(nullValue()));
 		updateOrder("{\"status\":\"lost\"}").andExpect(status().isBadRequest());
+
+		// Moving a dated order back to unscheduled takes the date off, so editing notes later can't reschedule it.
+		updateOrder("{\"installDate\":\"" + LocalDate.now().plusDays(5) + "\"}")
+			.andExpect(jsonPath("$.order.status").value("scheduled"));
+		updateOrder("{\"status\":\"unscheduled\"}").andExpect(jsonPath("$.order.installDate").value(nullValue()));
+		updateOrder("{\"notes\":\"Call before arriving\"}").andExpect(jsonPath("$.order.status").value("unscheduled"));
 		json(patch("/api/admin/orders/999999"), admin, "{}").andExpect(status().isNotFound());
 	}
 

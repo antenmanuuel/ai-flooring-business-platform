@@ -2,8 +2,10 @@ package com.annajohnson.flooring.project;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -12,9 +14,13 @@ import java.util.Map;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import com.annajohnson.flooring.BusinessTime;
+
 /**
  * The numbers on Anna's Reports page, over the last {@code months} months (counting this one). Money comes from
  * invoices (billed) and payments (received); "outstanding" is everything still owed on open invoices, whenever billed.
+ * Months are the business's months (BusinessTime): timestamps are compared with the exact moments each month starts
+ * and ends there, and grouped by month here rather than in SQL, so the database's own time zone doesn't matter.
  */
 @Repository
 public class ReportRepository {
@@ -34,9 +40,11 @@ public class ReportRepository {
 	}
 
 	private final JdbcClient jdbc;
+	private final ZoneId zone;
 
-	public ReportRepository(JdbcClient jdbc) {
+	public ReportRepository(JdbcClient jdbc, BusinessTime businessTime) {
 		this.jdbc = jdbc;
+		this.zone = businessTime.zone();
 	}
 
 	public Report build(int months, LocalDate today) {
@@ -44,23 +52,26 @@ public class ReportRepository {
 		YearMonth first = last.minusMonths(months - 1L);
 		LocalDate from = first.atDay(1);
 		LocalDate to = last.plusMonths(1).atDay(1); // exclusive
+		// The same range as moments in time, for TIMESTAMP columns (payments' paid_on is already a business date).
+		Timestamp start = startOf(from);
+		Timestamp end = startOf(to);
 
-		int requests = count("SELECT COUNT(*) FROM Request WHERE created_at >= ? AND created_at < ?", from, to);
+		int requests = count("SELECT COUNT(*) FROM Request WHERE created_at >= ? AND created_at < ?", start, end);
 		// A request counts once however many revised quotes it got.
-		int quoted = count("SELECT COUNT(DISTINCT request_id) FROM Quote WHERE created_at >= ? AND created_at < ?", from,
-				to);
+		int quoted = count("SELECT COUNT(DISTINCT request_id) FROM Quote WHERE created_at >= ? AND created_at < ?", start,
+				end);
 		String answered = "SELECT COUNT(*) FROM Quote WHERE status = ? AND responded_at >= ? AND responded_at < ?";
-		int accepted = count(answered, "accepted", from, to);
-		int declined = count(answered, "declined", from, to);
+		int accepted = count(answered, "accepted", start, end);
+		int declined = count(answered, "declined", start, end);
 		Integer rate = accepted + declined == 0 ? null : Math.round(100f * accepted / (accepted + declined));
 		BigDecimal average = value(
-				"SELECT AVG(total) FROM Quote WHERE status = 'accepted' AND responded_at >= ? AND responded_at < ?", from,
-				to);
+				"SELECT AVG(total) FROM Quote WHERE status = 'accepted' AND responded_at >= ? AND responded_at < ?", start,
+				end);
 		if (average != null) {
 			average = average.setScale(2, RoundingMode.HALF_UP);
 		}
 		BigDecimal invoiced = sum(
-				"SELECT SUM(amount) FROM Invoice WHERE voided_at IS NULL AND created_at >= ? AND created_at < ?", from, to);
+				"SELECT SUM(amount) FROM Invoice WHERE voided_at IS NULL AND created_at >= ? AND created_at < ?", start, end);
 		BigDecimal received = sum("SELECT SUM(amount) FROM Payment WHERE paid_on >= ? AND paid_on < ?", from, to);
 		BigDecimal outstanding = sum("""
 				SELECT SUM(i.amount - (SELECT COALESCE(SUM(p.amount), 0) FROM Payment p WHERE p.invoice_id = i.invoice_id))
@@ -69,17 +80,16 @@ public class ReportRepository {
 				outstanding.max(BigDecimal.ZERO));
 
 		return new Report(from.toString(), to.minusDays(1).toString(), totals, monthly(first, last, from, to),
-				topProducts(from, to), ordersByStatus());
+				topProducts(start, end), ordersByStatus());
 	}
 
 	/** Every month in the range, including ones with nothing in them. */
 	private List<Month> monthly(YearMonth first, YearMonth last, LocalDate from, LocalDate to) {
-		Map<String, BigDecimal> requests = byMonth("""
-				SELECT DATE_FORMAT(created_at, '%Y-%m') AS m, COUNT(*) AS v
-				FROM Request WHERE created_at >= ? AND created_at < ? GROUP BY m""", from, to);
-		Map<String, BigDecimal> invoiced = byMonth("""
-				SELECT DATE_FORMAT(created_at, '%Y-%m') AS m, SUM(amount) AS v
-				FROM Invoice WHERE voided_at IS NULL AND created_at >= ? AND created_at < ? GROUP BY m""", from, to);
+		Map<String, BigDecimal> requests = byBusinessMonth("""
+				SELECT created_at AS t, 1 AS v FROM Request WHERE created_at >= ? AND created_at < ?""", from, to);
+		Map<String, BigDecimal> invoiced = byBusinessMonth("""
+				SELECT created_at AS t, amount AS v
+				FROM Invoice WHERE voided_at IS NULL AND created_at >= ? AND created_at < ?""", from, to);
 		Map<String, BigDecimal> received = byMonth("""
 				SELECT DATE_FORMAT(paid_on, '%Y-%m') AS m, SUM(amount) AS v
 				FROM Payment WHERE paid_on >= ? AND paid_on < ? GROUP BY m""", from, to);
@@ -94,7 +104,7 @@ public class ReportRepository {
 	}
 
 	/** The 5 products asked for most, by area, in requests sent in the range. */
-	private List<ProductUse> topProducts(LocalDate from, LocalDate to) {
+	private List<ProductUse> topProducts(Timestamp from, Timestamp to) {
 		return jdbc.sql("""
 				SELECT p.name, COUNT(*) AS rooms, SUM(rr.area_sqft) AS area
 				FROM RequestRoom rr
@@ -135,6 +145,22 @@ public class ReportRepository {
 	private BigDecimal value(String sql, Object... params) {
 		List<BigDecimal> rows = jdbc.sql(sql).params(params).query(BigDecimal.class).list();
 		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	private Timestamp startOf(LocalDate day) {
+		return Timestamp.from(day.atStartOfDay(zone).toInstant());
+	}
+
+	/** Sums each row's value v by the business month its timestamp t falls in. */
+	private Map<String, BigDecimal> byBusinessMonth(String sql, LocalDate from, LocalDate to) {
+		Map<String, BigDecimal> values = new LinkedHashMap<>();
+		jdbc.sql(sql)
+			.params(startOf(from), startOf(to))
+			.query((rs, n) -> Map.entry(YearMonth.from(rs.getTimestamp("t").toInstant().atZone(zone)).toString(),
+					rs.getBigDecimal("v")))
+			.list()
+			.forEach(e -> values.merge(e.getKey(), e.getValue(), BigDecimal::add));
+		return values;
 	}
 
 	private Map<String, BigDecimal> byMonth(String sql, LocalDate from, LocalDate to) {

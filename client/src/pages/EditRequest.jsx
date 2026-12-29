@@ -51,8 +51,9 @@ function EditForm() {
         )}
         {request && request.status !== 'pending' && (
           <p className="mt-6 rounded-lg border border-line bg-white/60 px-5 py-4">
-            Anna has already sent a quote for this request, so it can't be changed here. Send her a message on the
-            project page instead.
+            {['canceled', 'rejected'].includes(request.status)
+              ? 'This request is closed, so it can’t be changed. Send a new quote request instead.'
+              : 'Anna has already sent a quote for this request, so it can’t be changed here. Send her a message on the project page instead.'}
           </p>
         )}
         {request?.status === 'pending' && (

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import api from '../../api/client'
 import {
   ALL_TOUCHED,
@@ -90,6 +90,34 @@ function ProductFormModal({ product, onSaved, onClose }) {
   // Free the memory of a local file preview when it's replaced or the form closes.
   useEffect(() => () => imagePreview.startsWith('blob:') && URL.revokeObjectURL(imagePreview), [imagePreview])
 
+  // A real dialog: it takes focus when it opens, keeps Tab inside it, closes on Escape, and gives focus back after.
+  const dialogRef = useRef(null)
+  useEffect(() => {
+    const opener = document.activeElement
+    dialogRef.current?.querySelector('input, select, textarea, button')?.focus()
+    return () => opener?.focus?.()
+  }, [])
+  function handleKeyDown(e) {
+    if (e.key === 'Escape') {
+      e.stopPropagation()
+      onClose()
+      return
+    }
+    if (e.key !== 'Tab') return
+    const focusable = [...dialogRef.current.querySelectorAll('input, select, textarea, button, [href]')].filter(
+      (el) => !el.disabled,
+    )
+    const first = focusable[0]
+    const last = focusable[focusable.length - 1]
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
+
   const clientErrors = validate(form)
   const errorFor = (name) => (touched[name] ? clientErrors[name] : undefined) || serverErrors[name]
 
@@ -162,8 +190,17 @@ function ProductFormModal({ product, onSaved, onClose }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4">
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-line bg-cream p-6 shadow-xl">
-        <h2 className="mb-4 font-serif text-xl font-semibold text-ink">{editing ? 'Edit product' : 'Add product'}</h2>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="product-dialog-title"
+        onKeyDown={handleKeyDown}
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-line bg-cream p-6 shadow-xl"
+      >
+        <h2 id="product-dialog-title" className="mb-4 font-serif text-xl font-semibold text-ink">
+          {editing ? 'Edit product' : 'Add product'}
+        </h2>
 
         {formError && (
           <p role="alert" className="mb-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">

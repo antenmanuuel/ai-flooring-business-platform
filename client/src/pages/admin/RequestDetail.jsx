@@ -165,7 +165,14 @@ function RequestDetail() {
               <button type="button" onClick={() => setDeclining(!declining)} className={redButton}>
                 Decline request
               </button>
-              <button type="button" onClick={() => setWriting(true)} className={plainButton}>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeclining(false) // one form at a time
+                  setWriting(true)
+                }}
+                className={plainButton}
+              >
                 {latest ? 'Revise quote' : 'Write quote'}
               </button>
             </>
@@ -202,14 +209,18 @@ function RequestDetail() {
 function DeclineForm({ requestId, onDone }) {
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
+  const [sending, setSending] = useState(false)
 
   async function submit(e) {
     e.preventDefault()
+    if (sending) return // a double click must not send it twice
+    setSending(true)
     try {
       await api.post(`/admin/requests/${requestId}/decline`, { reason })
       onDone()
     } catch (err) {
       setError(errorMessage(err, 'Could not decline the request.'))
+      setSending(false)
     }
   }
 
@@ -220,7 +231,7 @@ function DeclineForm({ requestId, onDone }) {
         <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-white px-3 py-2 text-sm" />
       </label>
       {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
-      <button type="submit" className={`mt-3 ${redButton}`}>
+      <button type="submit" disabled={sending} className={`mt-3 ${redButton} disabled:opacity-60`}>
         Decline and email the client
       </button>
     </form>

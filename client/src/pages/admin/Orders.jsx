@@ -114,11 +114,15 @@ function OrderEditor({ order, onSaved }) {
   const [errors, setErrors] = useState({})
   const [message, setMessage] = useState({ text: '', ok: true })
   const [dueDate, setDueDate] = useState('')
+  // While a save or invoice request is on its way, so a double click can't send it twice.
+  const [busy, setBusy] = useState(false)
 
   const set = (name) => (e) => setForm({ ...form, [name]: e.target.value })
 
   async function save(e) {
     e.preventDefault()
+    if (busy) return
+    setBusy(true)
     setErrors({})
     // Only what changed is sent, so picking a date on its own schedules the order.
     const changes = {}
@@ -134,16 +138,22 @@ function OrderEditor({ order, onSaved }) {
     } catch (err) {
       setErrors(err.response?.data?.fields ?? {})
       setMessage({ text: errorMessage(err, 'Could not save the order.'), ok: false })
+    } finally {
+      setBusy(false)
     }
   }
 
   async function createInvoice() {
+    if (busy) return
+    setBusy(true)
     try {
       const { data } = await api.post(`/admin/orders/${order.id}/invoice`, { dueDate })
       onSaved({ ...order, invoiceId: data.id })
       setMessage({ text: `Invoice INV-${data.id} created and emailed to the client.`, ok: true })
     } catch (err) {
       setMessage({ text: errorMessage(err, 'Could not create the invoice.'), ok: false })
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -170,7 +180,7 @@ function OrderEditor({ order, onSaved }) {
           <textarea rows={4} value={form.notes} onChange={set('notes')} className={input} />
         </label>
         <div className="flex items-end sm:col-span-2">
-          <button type="submit" className={darkButton}>
+          <button type="submit" disabled={busy} className={`${darkButton} disabled:opacity-60`}>
             Save order
           </button>
         </div>
@@ -182,7 +192,7 @@ function OrderEditor({ order, onSaved }) {
             Invoice due date (optional)
             <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className={input} />
           </label>
-          <button type="button" onClick={createInvoice} className={plainButton}>
+          <button type="button" disabled={busy} onClick={createInvoice} className={`${plainButton} disabled:opacity-60`}>
             Create invoice for {money.format(order.total)}
           </button>
         </div>

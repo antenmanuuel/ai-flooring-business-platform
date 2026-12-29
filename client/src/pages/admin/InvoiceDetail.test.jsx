@@ -48,4 +48,30 @@ describe('InvoiceDetail', () => {
     expect(await screen.findByText('Void')).toBeInTheDocument()
     expect(screen.queryByRole('form', { name: 'Record a payment' })).not.toBeInTheDocument()
   })
+
+  it('records a payment only once on a double click', async () => {
+    let finish
+    api.post.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    renderInvoice()
+    const button = await screen.findByRole('button', { name: 'Record payment' })
+    await userEvent.dblClick(button)
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Recording…' })).toBeDisabled()
+    finish({ data: { invoice: { ...invoice, paid: 1144.8, balance: 0, status: 'paid' } } })
+  })
+
+  it("prints the accepted quote's lines and the client's address", async () => {
+    const project = {
+      request: { serviceAddress: '4521 Woodward Ave', client: { firstName: 'John', lastName: 'Doe', email: 'john@demo.com', phone: '(313) 555-0187' } },
+      quotes: [{ id: 9, status: 'accepted', taxRate: 6, tax: 64.8, items: [{ description: 'Natural White Oak', quantity: 110, unit: 'sq ft', amount: 825 }] }],
+    }
+    api.get.mockImplementation((url) => Promise.resolve({ data: url.startsWith('/admin/requests') ? project : { invoice } }))
+    vi.spyOn(window, 'print').mockImplementation(() => {})
+    renderInvoice()
+    await userEvent.click(await screen.findByRole('button', { name: 'Print invoice' }))
+    const printed = document.querySelector('.print-document')
+    expect(printed).toHaveTextContent('Project address: 4521 Woodward Ave')
+    expect(printed).toHaveTextContent('Natural White Oak (110 sq ft)')
+    window.dispatchEvent(new Event('afterprint'))
+  })
 })

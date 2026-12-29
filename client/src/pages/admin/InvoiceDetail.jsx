@@ -4,8 +4,17 @@ import api from '../../api/client'
 import InvoicePrint from '../../components/project/InvoicePrint'
 import PrintButton from '../../components/project/PrintButton'
 import StatusBadge from '../../components/project/StatusBadge'
-import { errorMessage, formatDay, invoiceStatus, money, paymentMethodLabel, paymentMethods, todayIso } from '../../requestHelpers'
-import { darkButton, redButton } from './clientHelpers'
+import {
+  errorMessage,
+  formatDate,
+  formatDay,
+  invoiceStatus,
+  money,
+  paymentMethodLabel,
+  paymentMethods,
+  todayIso,
+} from '../../requestHelpers'
+import { darkButton, fullName, redButton } from './clientHelpers'
 
 const input = 'mt-1 block w-full rounded-md border bg-white px-3 py-2 text-sm'
 const inputClass = (error) => `${input} ${error ? 'border-red-400' : 'border-line'}`
@@ -14,13 +23,24 @@ const inputClass = (error) => `${input} ${error ? 'border-red-400' : 'border-lin
 function InvoiceDetail() {
   const { id } = useParams()
   const [invoice, setInvoice] = useState(null)
+  // The project it bills, for the printed invoice: the accepted quote's lines and the client's address.
+  const [project, setProject] = useState(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
     api
       .get(`/admin/invoices/${id}`)
-      .then(({ data }) => setInvoice(data.invoice))
-      .catch((err) => setError(err.response?.status === 404 ? 'Invoice not found.' : 'Could not load this invoice.'))
+      .then(({ data }) => {
+        setInvoice(data.invoice)
+        return api
+          .get(`/admin/requests/${data.invoice.requestId}`)
+          .then((res) => setProject(res.data?.request ? res.data : null))
+      })
+      .catch((err) => {
+        if (!err.config?.url?.startsWith('/admin/requests')) {
+          setError(err.response?.status === 404 ? 'Invoice not found.' : 'Could not load this invoice.')
+        }
+      })
   }, [id])
 
   async function removePayment(payment) {
@@ -70,10 +90,21 @@ function InvoiceDetail() {
               label="Print invoice"
               title="Invoice"
               number={`INV-${invoice.id}`}
-              date={formatDay(invoice.createdAt.slice(0, 10))}
-              recipient={{ name: invoice.clientName, lines: [] }}
+              date={formatDate(invoice.createdAt)}
+              recipient={
+                project
+                  ? {
+                      name: fullName(project.request.client),
+                      lines: [
+                        `Project address: ${project.request.serviceAddress}`,
+                        project.request.client.email,
+                        project.request.client.phone,
+                      ],
+                    }
+                  : { name: invoice.clientName, lines: [] }
+              }
             >
-              <InvoicePrint invoice={invoice} />
+              <InvoicePrint invoice={invoice} quote={project?.quotes.find((q) => q.status === 'accepted')} />
             </PrintButton>
           </span>
         )}
@@ -140,7 +171,10 @@ function InvoiceDetail() {
         </table>
       )}
 
-      {open && Number(invoice.balance) > 0 && <PaymentForm invoice={invoice} onRecorded={setInvoice} />}
+      {open && Number(invoice.balance) > 0 && (
+        // Keyed on the balance, so the amount starts at what's owed again after a payment is added or removed.
+        <PaymentForm key={invoice.balance} invoice={invoice} onRecorded={setInvoice} />
+      )}
 
       {open && Number(invoice.paid) === 0 && (
         <button type="button" onClick={voidInvoice} className={`mt-8 ${redButton}`}>
@@ -156,19 +190,22 @@ function PaymentForm({ invoice, onRecorded }) {
   const [form, setForm] = useState({ amount: String(invoice.balance), method: 'check', paidOn: todayIso(), note: '' })
   const [errors, setErrors] = useState({})
   const [formError, setFormError] = useState('')
+  const [saving, setSaving] = useState(false)
   const set = (name) => (e) => setForm({ ...form, [name]: e.target.value })
 
   async function submit(e) {
     e.preventDefault()
+    if (saving) return // a double click must not record the payment twice
+    setSaving(true)
     setErrors({})
     setFormError('')
     try {
       const { data } = await api.post(`/admin/invoices/${invoice.id}/payments`, form)
       onRecorded(data.invoice)
-      setForm({ ...form, amount: String(data.invoice.balance), note: '' })
     } catch (err) {
       setErrors(err.response?.data?.fields ?? {})
       setFormError(errorMessage(err, 'Could not record the payment.'))
+      setSaving(false)
     }
   }
 
@@ -202,8 +239,8 @@ function PaymentForm({ invoice, onRecorded }) {
         </label>
       </div>
       {formError && <p role="alert" className="mt-3 text-sm text-red-700">{formError}</p>}
-      <button type="submit" className={`mt-4 ${darkButton}`}>
-        Record payment
+      <button type="submit" disabled={saving} className={`mt-4 ${darkButton} disabled:opacity-60`}>
+        {saving ? 'Recording…' : 'Record payment'}
       </button>
     </form>
   )

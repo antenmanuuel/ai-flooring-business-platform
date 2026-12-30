@@ -6,6 +6,68 @@ Clients request quotes for their rooms, get an itemized quote, accept it, messag
 
 React · Spring Boot 4 (Java 25) · MySQL · Python (FastAPI, LangChain, ChromaDB) · Claude · Docker
 
+## Screenshots
+
+The screenshots show demo data: made-up clients at `@example.com` addresses. They go through the site in the order you use it.
+
+### Create an account
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src=".github/images/home.png" alt="Open the site"><br><sub><b>1.</b> Open the site</sub></td>
+<td width="50%" valign="top"><img src=".github/images/home-materials.png" alt="Browse the catalog and prices"><br><sub><b>2.</b> Browse the catalog and prices</sub></td>
+</tr>
+</table>
+
+### Request a quote
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src=".github/images/client-dashboard.png" alt="The dashboard shows your projects, orders and bills"><br><sub><b>3.</b> The dashboard shows your projects, orders and bills</sub></td>
+<td width="50%" valign="top"><img src=".github/images/admin-overview.png" alt="Anna sees the new request on her overview"><br><sub><b>4.</b> Anna sees the new request on her overview</sub></td>
+</tr>
+</table>
+
+### Agree on the price
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src=".github/images/admin-quote-builder.png" alt="Anna opens the request and writes the quote"><br><sub><b>5.</b> Anna opens the request and writes the quote</sub></td>
+<td width="50%" valign="top"><img src=".github/images/client-quote.png" alt="The client accepts it, asks for changes or declines"><br><sub><b>6.</b> The client accepts it, asks for changes or declines</sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src=".github/images/print-quote.png" alt="Either side can print the quote"><br><sub><b>7.</b> Either side can print the quote</sub></td>
+<td width="50%" valign="top"><img src=".github/images/admin-orders.png" alt="An accepted quote becomes an order"><br><sub><b>8.</b> An accepted quote becomes an order</sub></td>
+</tr>
+</table>
+
+### Install and get paid
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src=".github/images/admin-calendar.png" alt="Anna schedules the installation"><br><sub><b>9.</b> Anna schedules the installation</sub></td>
+<td width="50%" valign="top"><img src=".github/images/admin-invoice.png" alt="Anna sends the invoice and records payments"><br><sub><b>10.</b> Anna sends the invoice and records payments</sub></td>
+</tr>
+</table>
+
+### Any time
+
+<details>
+<summary>Show 4 more screens: questions, the assistants, the catalog and reports</summary>
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src=".github/images/admin-inbox.png" alt="Anna finds those questions in her inbox"><br><sub><b>11.</b> Anna finds those questions in her inbox</sub></td>
+<td width="50%" valign="top"><img src=".github/images/assistant-client.png" alt="Clients can ask the assistant about their projects"><br><sub><b>12.</b> Clients can ask the assistant about their projects</sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src=".github/images/assistant-admin.png" alt="Anna can ask hers to draft a payment reminder"><br><sub><b>13.</b> Anna can ask hers to draft a payment reminder</sub></td>
+<td width="50%" valign="top"><img src=".github/images/admin-reports.png" alt="Anna checks how the business is doing"><br><sub><b>14.</b> Anna checks how the business is doing</sub></td>
+</tr>
+</table>
+
+</details>
+
 ## Requirements
 
 - Node.js 22.9 or newer (runs the website)

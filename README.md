@@ -2,6 +2,10 @@
 
 A website for a flooring sales and installation business.
 
+Clients request quotes for their rooms, get an itemized quote, accept it, message Anna about the project, and follow their installation and invoice online (and print both). Anna, the owner, runs the business from a dashboard: quotes, an installation calendar, bills, clients (including phone customers she adds herself), a contact form inbox, products and reports. Two AI assistants (RAG with LangChain, ChromaDB and Claude) answer questions from the business's guides and each user's own data.
+
+React · Spring Boot 4 (Java 25) · MySQL · Python (FastAPI, LangChain, ChromaDB) · Claude · Docker
+
 ## Requirements
 
 - Node.js 22.9 or newer (runs the website)
@@ -124,14 +128,25 @@ The server can't start while something else (such as another copy of the project
 
 | Suite | Command | What it covers |
 |---|---|---|
-| Server API tests (JUnit, MockMvc) | `npm test` in `server/` | Registration and login, login limits, logout, products and photos, quote requests and private request photos, password changes and resets, health checks |
-| Website tests (Vitest, React Testing Library) | `npm test` in `client/` | Forms, redirects, the quote estimate and what each page sends to the server, with the API mocked |
-| AI assistant tests (pytest) | `uv run pytest` in `ai/` | Chunking, catalog and guide refreshes, hybrid search, reranking and the cutoff, the prompt and its caching, streaming and token usage, the question log, feedback and report, the eval harness, the admin and client data, the API's limits; with LangChain's fake model and embeddings, so no API key is needed |
-| End-to-end tests (Playwright) | `npm run test:e2e` in `client/` | Sign-up and approval, sending a quote request with a photo, changing a password, in a real browser |
+| Server API tests (JUnit, MockMvc) | `npm test` in `server/` | Registration and login, login limits, logout, products and photos, quote requests and private request photos, changing a request's rooms and photos, quotes and the client's answers, project messages, the contact form and inbox, orders, invoices and payments, reports, Anna's client tools (including adding phone customers) and every email, clients editing their own details, password changes and resets, health checks |
+| Website tests (Vitest, React Testing Library) | `npm test` in `client/` | Forms, redirects, the quote estimate, messages, printing, the installation calendar and what each page sends to the server, with the API mocked |
+| AI assistant tests (pytest) | `uv run pytest` in `ai/` | Chunking, catalog and guide refreshes, hybrid search, reranking and the cutoff, catalog filters, the prompt and its caching, streaming and token usage, the question log, feedback and report, the eval harness, the admin and client data, the API's limits; with LangChain's fake model and embeddings, so no API key is needed |
+| End-to-end tests (Playwright) | `npm run test:e2e` in `client/` | Sign-up and approval, sending a quote request with a photo, changing a password, changing a request and messaging Anna, the contact form inbox, and a whole project from quote to paid invoice, in a real browser |
 
 - The server tests use their own database, `anna_flooring_springboot_test`, created automatically with the MySQL login in `server/.env`. They empty it before each test and refuse to run against a database whose name doesn't end in `_test`.
 - The end-to-end tests start their own server (port 5060) and website (port 5180) with their own database, `anna_flooring_springboot_e2e`, so they don't clash with `npm run dev`. Before the first run, install the browser: `npx playwright install chromium` in `client/`.
 - GitHub Actions runs the three linters, all four test suites, the website build and the Docker build on every push and pull request (`.github/workflows/ci.yml`).
+
+## How a project works
+
+1. **Request:** a client sends a quote request (rooms, products, sizes, photos), or Anna sends one for a customer who called (Clients, Add client, then New request). While it's waiting, the client can change anything in it (rooms, flooring, photos) or cancel it from its page.
+2. **Quote:** Anna opens the request (Quotes page, or R-number links) and writes an itemized quote. It starts from the client's rooms: material with 10% for waste and cuts, installation, and removal where it was asked for. She sets the labor prices and tax and sends it; the client is emailed. A revised quote replaces the open one, and every version is kept.
+3. **Answer:** the client accepts, asks for changes (Anna is emailed their message and sends a revision), or declines. Anna can also decline a request, with a reason the client sees.
+4. **Order:** accepting creates an order (O-3001...). On the Orders page Anna sets the installation date (the client is emailed it), moves it to in progress and completed, and keeps private notes; the Calendar view shows each month's installations.
+5. **Bill:** from the order Anna creates the invoice (INV-5001...) for the quote's total. On the Bills page she records payments as they come in (cash, check, card, bank transfer); it shows as unpaid, partly paid or paid, and overdue after its due date. There are no online payments.
+6. **Reports:** requests, quotes, acceptance rate, money billed, received and still owed, by month, plus the most requested products and where orders stand.
+
+Throughout, the client and Anna can message each other on the project's page (each side is emailed, and unread messages show on both dashboards), and either can print the quote or invoice on a letterhead. Visitors without an account use the Contact page, which lands in Anna's Inbox. Clients edit their own contact details on their account page; Anna can edit them too and email a password reset link (she never sees or sets passwords). A client she adds is emailed a link to set their password. Emails go to the server log until SMTP is set up (see *Forgot password*).
 
 ## Running with Docker
 
@@ -166,6 +181,7 @@ How the public assistant answers:
 1. **Knowledge:** the Markdown guides in `ai/knowledge/` (care, choosing flooring, installation, quotes, using the website, FAQs) are split into chunks by heading, and the live catalog is read from the server's public `GET /api/products`, one document per product.
 2. **Indexing:** each chunk is turned into a vector by a small open-source embedding model (`bge-small-en-v1.5`, run locally with FastEmbed, so there's no embeddings bill) and stored in ChromaDB (`ai/.chroma/`).
 3. **Retrieval** (`ai/app/retrieval.py`): each question is searched two ways, by meaning in ChromaDB and by exact words with BM25 keyword search (better for product names and terms like "herringbone"). The two lists are merged with reciprocal rank fusion, then a small local cross-encoder (`ms-marco-MiniLM-L-6-v2`, about 80 MB) rereads each candidate with the question and puts the best first. If nothing scores above a relevance cutoff (`MIN_RELEVANCE`), Claude gets no passages and says it doesn't know instead of answering from loosely related text.
+   - **Catalog filters** (`ai/app/catalog_search.py`): search by meaning can't do arithmetic, so "hardwood under $7 a sq ft" used to bring back the $7.50 oak too. Questions that mention products or prices are first turned into limits (categories, price per square foot) by Claude Haiku with LangChain structured output, and ChromaDB applies them to each product's metadata (the self-query pattern; box prices are converted to a price per square foot). Only matching products reach Claude, with a note of what matched, so it can say "nothing under $3, the closest is the $3.75 carpet" instead of suggesting the wrong floor. In the evals this took products that break the question's limits from 37% to 0%, for about $0.0001 a question.
 4. **Answering:** the best 3 passages are numbered as sources, and Claude answers only from them. The answer streams to the chat as it's written, formatted with short lists and bold where useful. Visitors see just the answer, without source numbers or a sources list. Each answer has a thumbs up/down.
 5. **Safety:** per-visitor rate limits (10 questions a minute and 100 a day by default), a limit for the whole site (1,000 questions a day, `SITE_DAILY_QUESTION_LIMIT`) so the Claude bill can't run away, a question length limit, and instructions to treat the sources as data and stay on topic.
 
@@ -213,7 +229,7 @@ Measured with the evals (`ai/evals/README.md`), Claude Haiku 5.5 answered the 32
 
 ### Measuring it: evals and the question log
 
-- **Evals** (`ai/evals/`): 32 test questions covering every guide, the catalog, the website, questions no guide answers, and off-topic ones. `uv run python -m app.evals` (from `ai/`, free) compares four retrieval setups (vector only, hybrid, reranked, production) on hit rate, MRR, precision and how many off-topic questions the cutoff turns away. `--answers` also has Claude answer every question and Claude Haiku grade each answer for being grounded, correct and free of citation clutter (about $1; it asks first). See `ai/evals/README.md` for the latest results and what they showed.
+- **Evals** (`ai/evals/`): 40 test questions covering every guide, the catalog (including questions with price and category limits), the website, questions no guide answers, and off-topic ones. `uv run python -m app.evals` (from `ai/`, free) compares four retrieval setups (vector only, hybrid, reranked, production) on hit rate, MRR, precision, how many off-topic questions the cutoff turns away, and how many products shown break the question's limits; `--filters` adds the catalog filter (about a cent). `--answers` also has Claude answer every question and Claude Haiku grade each answer for being grounded, correct and free of citation clutter (about $1; it asks first). See `ai/evals/README.md` for the latest results and what they showed.
 - **Question log** (`ai/.data/assistant.sqlite3`, git-ignored): every answer's assistant, question, retrieved passages and their scores, time to the first word and to the end, tokens (including cache reads and writes), estimated cost, errors and the reader's rating. Login cookies and client data are never stored; the question text can be left out (`LOG_QUESTION_TEXT=false`); rows are deleted after 90 days (`LOG_RETENTION_DAYS`). `uv run python -m app.report [--days 30]` summarizes it: questions and cost per assistant, cache hit rate, answers marked not helpful, and questions nothing relevant was found for (topics the guides are missing).
 
 ## Health checks

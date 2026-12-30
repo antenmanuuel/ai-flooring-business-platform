@@ -118,12 +118,25 @@ def test_personal_details_must_come_from_the_passages_or_the_clients_own_data():
 def test_stream_scanner_never_releases_a_link_split_across_tokens():
     scanner = StreamScanner(SYSTEM_PROMPT)
     shown = ""
-    for token in ["Sure, sweep often and use a damp mop on the floor. More at ", "ht", "tps://ev", "il.example"]:
+    opening = "Sure, sweep often and use a damp mop on the floor. " * 6  # longer than the hold-back
+    for token in [opening, "More at ", "ht", "tps://ev", "il.example"]:
         safe, problem = scanner.feed(token)
         shown += safe
         if problem:
             break
     assert problem == "link_or_html" and "http" not in shown and shown.startswith("Sure, sweep")
+
+
+def test_stream_scanner_catches_leaked_instructions_before_showing_them():
+    scanner = StreamScanner(SYSTEM_PROMPT)
+    shown, problem = "", None
+    for word in SYSTEM_PROMPT.split(" "):
+        safe, problem = scanner.feed(word + " ")
+        shown += safe
+        if problem:
+            break
+    assert problem == "instructions_leak"
+    assert shown == ""  # none of the copied instructions reached the screen
 
 
 # ---- Claude checks through the SDK ----

@@ -25,7 +25,7 @@ from .client_data import ClientAccessError, ClientDataSource
 from .components import make_assistants, make_question_log, make_retriever
 from .config import Settings, get_settings, model_for
 from .knowledge import load_catalog, load_guides
-from .limits import RateLimiter, client_key
+from .limits import RateLimiter, check_all, client_key, login_subject
 from .rag import Assistant
 from .refresh import keep_catalog_fresh, keep_guides_fresh, refresh_catalog, refresh_guides
 from .store import count, make_embeddings, make_vector_store, rebuild
@@ -136,9 +136,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/assistant/chat")
     async def chat(body: ChatRequest, request: Request):
         assistant = ready(app, body, "public")
-        refused = app.state.limiter.check(
-            client_key(request, app.state.settings.trusted_proxy_hops)
-        ) or app.state.daily_limiter.check("all")
+        refused = check_all(
+            [
+                (app.state.limiter, client_key(request, app.state.settings.trusted_proxy_hops)),
+                (app.state.daily_limiter, "all"),
+            ]
+        )
         if refused:
             raise HTTPException(429, refused)
         return stream_response(app.state.question_log, assistant, body.message, history_of(app, body))
@@ -185,6 +188,12 @@ async def logged_in_chat(
     if not token:
         raise HTTPException(401, "Not logged in.")
     assistant = ready(app, body, name)
+    # Limited by address before Spring Boot is asked, so a flood of requests with made-up cookies can't make it
+    # check them all.
+    ip = client_key(request, app.state.settings.trusted_proxy_hops)
+    refused = check_all([(limiters[0], f"ip:{ip}")])
+    if refused:
+        raise HTTPException(429, refused)
     try:
         data = await source.snapshot(token)
     except (AdminAccessError, ClientAccessError) as err:
@@ -194,15 +203,22 @@ async def logged_in_chat(
         raise HTTPException(
             503, "The assistant can't reach the website right now. Please try again in a moment."
         ) from err
-    for limiter in limiters:
-        refused = limiter.check("all" if limiter is app.state.daily_limiter else token)
-        if refused:
-            raise HTTPException(429, refused)
+    # Then per person, by the client id in the login Spring Boot just accepted, so logging in again (a new token)
+    # doesn't start the count over.
+    user = f"{name}:{login_subject(token) or token}"
+    refused = check_all([(limiter, "all" if limiter is app.state.daily_limiter else user) for limiter in limiters])
+    if refused:
+        raise HTTPException(429, refused)
     return stream_response(app.state.question_log, assistant, body.message, history_of(app, body), data=data)
 
 
 def history_of(app: FastAPI, body: ChatRequest) -> list[dict]:
-    return [m.model_dump() for m in body.history[-app.state.settings.max_history_messages :]]
+    """The latest earlier messages, each cut to MAX_HISTORY_CHARS. The browser sends the history, so it's as
+    untrusted as the question: the guardrails check exactly this text, the same that reaches Claude."""
+    s = app.state.settings
+    return [
+        {"role": m.role, "content": m.content[: s.max_history_chars]} for m in body.history[-s.max_history_messages :]
+    ]
 
 
 app = create_app()

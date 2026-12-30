@@ -64,15 +64,18 @@ def replace_kind(store: Chroma, documents: list[Document], kind: str) -> bool:
         (d.page_content, sorted(d.metadata.items())) for d in documents
     ):
         return False
-    if old:
-        store.delete(ids=list(old))
+    # The new documents are written first (add_documents upserts by id), then only the ones that no longer exist are
+    # removed, so a search running at the same time never finds this kind missing.
+    seen: dict[str, int] = {}
+    ids = []
+    for d in documents:
+        n = seen[d.metadata["source"]] = seen.get(d.metadata["source"], -1) + 1
+        ids.append(f"{d.metadata['source']}#{n}")
     if documents:
-        seen: dict[str, int] = {}
-        ids = []
-        for d in documents:
-            n = seen[d.metadata["source"]] = seen.get(d.metadata["source"], -1) + 1
-            ids.append(f"{d.metadata['source']}#{n}")
         store.add_documents(documents, ids=ids)
+    stale = [doc_id for doc_id in old if doc_id not in set(ids)]
+    if stale:
+        store.delete(ids=stale)
     return True
 
 

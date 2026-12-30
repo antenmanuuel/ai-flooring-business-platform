@@ -11,6 +11,7 @@ admin's or client's data are never stored. Rows older than LOG_RETENTION_DAYS ar
 import json
 import sqlite3
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -53,6 +54,9 @@ def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+PRUNE_EVERY_SECONDS = 86_400
+
+
 class QuestionLog:
     """Thread-safe; one connection shared by the app. path=None turns logging off."""
 
@@ -69,6 +73,7 @@ class QuestionLog:
             self.db.executescript(SCHEMA)
             self._add_missing_columns()
             self.prune()
+        self.pruned_at = time.monotonic()
 
     def _add_missing_columns(self) -> None:
         """Logs created before a column existed get it added (SQLite's CREATE TABLE IF NOT EXISTS won't)."""
@@ -106,6 +111,9 @@ class QuestionLog:
     ) -> None:
         if not self.enabled:
             return
+        if time.monotonic() - self.pruned_at > PRUNE_EVERY_SECONDS:  # a long-running service still forgets old rows
+            self.pruned_at = time.monotonic()
+            self.prune()
         read, write = cache_tokens(usage) if usage else (None, None)
         retrieved = [
             {

@@ -14,6 +14,27 @@ MAX_REQUESTS = 40  # newest first
 MAX_CLIENTS = 150
 
 
+async def gather_or_cancel(*coroutines):
+    """Like asyncio.gather, but if one call fails the others are cancelled (and awaited) before the error is raised,
+    so nothing keeps running against a closed HTTP client."""
+    tasks = [asyncio.ensure_future(c) for c in coroutines]
+    try:
+        return await asyncio.gather(*tasks)
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+
+
+def error_message(response: httpx.Response, default: str) -> str:
+    """The "error" from Spring Boot's JSON error body, or `default` if there's no JSON body."""
+    try:
+        return response.json().get("error", default)
+    except (ValueError, AttributeError):
+        return default
+
+
 class AdminAccessError(Exception):
     def __init__(self, status: int, message: str):
         super().__init__(message)
@@ -32,7 +53,7 @@ class AdminDataSource:
             base_url=self.base_url, cookies={"token": token}, timeout=10, transport=self.transport
         ) as client:
             # Only the newest requests: the list grows every week, and older ones don't fit in a prompt anyway.
-            overview, requests, clients, products, orders, invoices = await asyncio.gather(
+            overview, requests, clients, products, orders, invoices = await gather_or_cancel(
                 self._get(client, "/overview"),
                 self._get(client, "/requests", params={"limit": MAX_REQUESTS}),
                 self._get(client, "/clients"),
@@ -55,7 +76,7 @@ class AdminDataSource:
     async def _get(client: httpx.AsyncClient, path: str, params: dict | None = None):
         response = await client.get(path, params=params)
         if response.status_code in (401, 403):
-            message = response.json().get("error", "Admins only.") if response.content else "Admins only."
+            message = error_message(response, "Admins only.")
             raise AdminAccessError(response.status_code, message)
         response.raise_for_status()
         return response.json()

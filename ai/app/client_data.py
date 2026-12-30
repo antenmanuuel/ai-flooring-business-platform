@@ -5,11 +5,9 @@ Spring Boot decides who the caller is and only ever returns that client's reques
 The data is fetched fresh for each question and put in the prompt as text.
 """
 
-import asyncio
-
 import httpx
 
-from .admin_data import _day, _money, format_room
+from .admin_data import _day, _money, error_message, format_room, gather_or_cancel
 
 MAX_REQUESTS = 20  # newest first
 
@@ -42,7 +40,7 @@ class ClientDataSource:
             base_url=self.base_url, cookies={"token": token}, timeout=10, transport=self.transport
         ) as client:
             summaries = (await self._get(client, "/requests"))["requests"]
-            details = await asyncio.gather(
+            details = await gather_or_cancel(
                 *(self._get(client, f"/requests/{r['id']}") for r in summaries[:MAX_REQUESTS])
             )
         return format_client_requests(details, total=len(summaries))
@@ -51,7 +49,7 @@ class ClientDataSource:
     async def _get(client: httpx.AsyncClient, path: str):
         response = await client.get(path)
         if response.status_code in (401, 403):
-            message = response.json().get("error", "Clients only.") if response.content else "Clients only."
+            message = error_message(response, "Clients only.")
             raise ClientAccessError(response.status_code, message)
         response.raise_for_status()
         return response.json()

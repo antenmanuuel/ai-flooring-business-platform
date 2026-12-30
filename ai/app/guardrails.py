@@ -23,6 +23,7 @@ error is logged (fail open), so a Claude outage doesn't take the chat down.
 import logging
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -80,13 +81,19 @@ def _shingles(text: str, n: int = LEAK_SHINGLE_WORDS) -> set[tuple[str, ...]]:
     return {tuple(words[i : i + n]) for i in range(len(words) - n + 1)}
 
 
+@lru_cache(maxsize=16)
+def _instruction_shingles(instructions: str) -> frozenset[tuple[str, ...]]:
+    """The instructions' word runs, worked out once: they're compared with every streamed token."""
+    return frozenset(_shingles(instructions))
+
+
 def scan_answer(answer: str, instructions: str, allowed: str | None) -> str | None:
     """The first pattern problem in an answer, or None. allowed=None skips the personal-information checks (Anna's
     assistant); otherwise only contact details and references that appear in `allowed` (the passages the model was
     given and the client's own data) or the business phone may appear."""
     if LINK_OR_HTML.search(answer):
         return "link_or_html"
-    if len(_shingles(answer) & _shingles(instructions)) >= LEAK_MIN_SHARED:
+    if len(_shingles(answer) & _instruction_shingles(instructions)) >= LEAK_MIN_SHARED:
         return "instructions_leak"
     if allowed is None:
         return None
@@ -105,9 +112,10 @@ def scan_answer(answer: str, instructions: str, allowed: str | None) -> str | No
 
 class StreamScanner:
     """Pattern checks on a streamed answer (Anna's chat): text is released only once it's a little behind the end, so
-    a link or tag that arrives in pieces is caught before any of it is shown."""
+    a link or tag that arrives in pieces is caught before any of it is shown. The hold-back covers the leak check
+    too: it needs LEAK_MIN_SHARED overlapping 8-word runs (about 27 words, roughly 170 characters) to fire."""
 
-    HOLD_BACK = 40
+    HOLD_BACK = 200
 
     def __init__(self, instructions: str):
         self.instructions = instructions
@@ -219,11 +227,13 @@ class Guardrails:
         return response.parsed_output, response
 
     async def check_question(self, question: str, history: list[dict], logged_in_client: bool) -> GuardResult:
-        if looks_like_injection(question):
+        # The browser sends the earlier messages too, so instructions could be hidden there: every one is checked,
+        # in full (history_of in main.py already cut them to the length Claude gets).
+        if looks_like_injection(question) or any(looks_like_injection(m["content"]) for m in history):
             return GuardResult(True, "pattern:prompt_injection", OFF_TOPIC_REPLY)
         if self.client is None:
             return GuardResult()
-        recent = "\n".join(f"{m['role']}: {m['content'][:500]}" for m in history[-4:])
+        recent = "\n".join(f"{m['role']}: {m['content']}" for m in history)
         content = (
             f"<conversation>\n{recent or '(none)'}\n</conversation>\n<latest_message>\n{question}\n"
             f"</latest_message>\nThe user is {'a logged-in client' if logged_in_client else 'a website visitor'}."

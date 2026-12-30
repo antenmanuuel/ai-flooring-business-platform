@@ -92,6 +92,8 @@ class Settings(BaseSettings):
     # Limits for a public chat.
     max_question_chars: int = 1000
     max_history_messages: int = 6
+    # Each earlier message is cut to this length; the guardrails check the same text Claude gets.
+    max_history_chars: int = 1000
     rate_limit_per_minute: int = 10
     rate_limit_per_day: int = 100
     # Questions per day for the whole site (public and client chats together), whoever asks: a ceiling on

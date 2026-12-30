@@ -1,5 +1,8 @@
 """In-memory rate limits, and who a request came from."""
 
+import base64
+import binascii
+import json
 import time
 from collections import defaultdict, deque
 
@@ -27,7 +30,10 @@ class RateLimiter:
 
     def check(self, key: str) -> str | None:
         """Records a question for this key, or returns why it's refused."""
-        now = time.monotonic()
+        return check_all([(self, key)])
+
+    def refused(self, key: str, now: float) -> str | None:
+        """Why a question for this key would be refused now, without recording anything."""
         self.checks += 1
         if self.checks % self.SWEEP_EVERY == 0:
             self.sweep(now)
@@ -37,13 +43,39 @@ class RateLimiter:
         for window, limit in self.limits:
             if sum(1 for t in hits if t >= now - window) >= limit:
                 return self.message
-        hits.append(now)
         return None
+
+    def record(self, key: str, now: float) -> None:
+        self.hits[key].append(now)
 
     def sweep(self, now: float) -> None:
         """Forgets keys with nothing in the last day, so a stream of new visitors can't grow memory forever."""
         for key in [k for k, hits in self.hits.items() if not hits or hits[-1] < now - DAY]:
             del self.hits[key]
+
+
+def check_all(checks: list[tuple["RateLimiter", str]]) -> str | None:
+    """Checks several limits for one question; it's recorded against each only if all of them allow it, so a
+    question refused by one limit (say the site-wide daily cap) doesn't use up the others."""
+    now = time.monotonic()
+    for limiter, key in checks:
+        refused = limiter.refused(key, now)
+        if refused:
+            return refused
+    for limiter, key in checks:
+        limiter.record(key, now)
+    return None
+
+
+def login_subject(token: str) -> str | None:
+    """Who a login token belongs to (its "sub", the client id), for rate limits. The signature isn't checked here:
+    only call this after Spring Boot accepted the token, which proves it's genuine."""
+    try:
+        payload = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        return str(claims["sub"])
+    except (IndexError, KeyError, TypeError, ValueError, binascii.Error):
+        return None
 
 
 def client_key(request: Request, trusted_proxy_hops: int = 1) -> str:

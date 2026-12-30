@@ -213,9 +213,11 @@ class HybridRetriever:
                 hit.keyword = score
                 hit.fused += 1 / (RRF_K + rank + 1)
 
-        # The cutoff: a question nothing in the index is close to (the weather, homework) gets no sources.
+        # The cutoff: a question nothing in the index is close to (the weather, homework) gets no sources. A question
+        # with a catalog filter is already known to be about products (Claude made the filter), so it's never cut off:
+        # "anything under $3?" may match nothing closely, and the filter's note is then exactly the answer.
         best_vector = max((h.vector for h in hits.values() if h.vector is not None), default=0.0)
-        if best_vector < self.min_relevance:
+        if best_vector < self.min_relevance and catalog_filter is None:
             return []
 
         note = None

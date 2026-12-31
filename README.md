@@ -68,6 +68,12 @@ The screenshots show demo data: made-up clients at `@example.com` addresses. The
 
 </details>
 
+## Architecture
+
+<img src=".github/images/architecture.svg" alt="Architecture: the browser reaches an nginx web gateway, which routes to the Spring Boot API server and the FastAPI assistant service, each with its own data stores">
+
+The AI service never reads MySQL. It gets live data from the API server with the user's own cookie, so the API server alone decides who can see what.
+
 ## Requirements
 
 - Node.js 22.9 or newer (runs the website)

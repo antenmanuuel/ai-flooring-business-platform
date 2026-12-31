@@ -74,6 +74,127 @@ The screenshots show demo data: made-up clients at `@example.com` addresses. The
 
 The AI service never reads MySQL. It gets live data from the API server with the user's own cookie, so the API server alone decides who can see what.
 
+## Database schema
+
+<details>
+<summary>Show the 13 tables and how they connect</summary>
+
+```mermaid
+erDiagram
+  Client ||--o{ PasswordReset : "reset links"
+  Client ||--o{ Request : sends
+  Request ||--o{ RequestRoom : rooms
+  Product ||--o{ RequestRoom : "chosen for"
+  Request ||--o{ RequestPhoto : photos
+  Request ||--o{ RequestMessage : messages
+  Request ||--o{ Quote : versions
+  Quote ||--o{ QuoteItem : lines
+  Request ||--o| WorkOrder : becomes
+  Quote ||--o| WorkOrder : "accepted as"
+  WorkOrder ||--o{ Invoice : "billed by"
+  Invoice ||--o{ Payment : "paid by"
+
+  Client {
+    int client_id PK
+    varchar email UK
+    varchar first_name
+    varchar last_name
+    varchar password_hash
+    enum role
+    enum status
+  }
+  PasswordReset {
+    char token_hash PK
+    int client_id FK
+    timestamp expires_at
+  }
+  Product {
+    int product_id PK
+    varchar name
+    varchar category
+    decimal unit_price
+    varchar pricing_unit
+    decimal coverage_per_box
+  }
+  Request {
+    int request_id PK
+    int client_id FK
+    varchar service_address
+    date preferred_date
+    decimal budget
+    enum status
+    varchar decline_reason
+  }
+  RequestRoom {
+    int room_id PK
+    int request_id FK
+    int product_id FK
+    varchar name
+    decimal area_sqft
+    varchar pattern
+  }
+  RequestPhoto {
+    int photo_id PK
+    int request_id FK
+    varchar image_url
+  }
+  RequestMessage {
+    int message_id PK
+    int request_id FK
+    enum author
+    text body
+    timestamp read_at
+  }
+  Quote {
+    int quote_id PK
+    int request_id FK
+    int version
+    enum status
+    date valid_until
+    decimal total
+  }
+  QuoteItem {
+    int item_id PK
+    int quote_id FK
+    enum kind
+    decimal quantity
+    decimal unit_price
+    decimal amount
+  }
+  WorkOrder {
+    int order_id PK
+    int request_id FK, UK
+    int quote_id FK
+    enum status
+    date install_date
+  }
+  Invoice {
+    int invoice_id PK
+    int order_id FK
+    decimal amount
+    date due_date
+    timestamp voided_at
+  }
+  Payment {
+    int payment_id PK
+    int invoice_id FK
+    decimal amount
+    enum method
+    date paid_on
+  }
+  ContactMessage {
+    int message_id PK
+    varchar name
+    varchar email
+    text body
+    timestamp handled_at
+  }
+```
+
+The diagram shows the main columns. The full schema is in the Flyway migrations in [server/src/main/resources/db/migration](server/src/main/resources/db/migration). An invoice's paid, partly paid or unpaid status is worked out from its payments, not stored.
+
+</details>
+
 ## Requirements
 
 - Node.js 22.9 or newer (runs the website)
